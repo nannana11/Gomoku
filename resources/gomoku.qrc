@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/gomoku">
+        <file>scenery-nav.png</file>
+        <file>scenery-paper.png</file>
+    </qresource>
+</RCC>

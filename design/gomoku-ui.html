@@ -1,0 +1,693 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>五子棋 · 界面原型</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --page: #15201c;
+      --panel: #202d27;
+      --recess: #19251f;
+      --edge: #38473e;
+      --ink: #f1f0e8;
+      --muted: #abb7ac;
+      --mint: #c0d9b9;
+      --wood: #d9af78;
+      font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      min-width: 300px;
+      min-height: 100vh;
+      margin: 0;
+      background: radial-gradient(ellipse at 22% 0%, #233229 0%, var(--page) 65%);
+      color: var(--ink);
+    }
+
+    button { font: inherit; }
+
+    button:focus-visible {
+      outline: 2px solid var(--mint);
+      outline-offset: 3px;
+      z-index: 1;
+    }
+
+    .shell { width: min(1080px, calc(100% - 64px)); margin: 0 auto; }
+
+    .app-header {
+      min-height: 113px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 22px 0;
+    }
+
+    .identity { display: flex; align-items: center; gap: 15px; }
+
+    .board-symbol {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 42px;
+      height: 42px;
+      border: 1px solid #6d896f;
+      border-radius: 12px;
+      background: #2a3c30;
+    }
+
+    .board-symbol::before {
+      content: "";
+      width: 20px;
+      height: 20px;
+      border: solid #9ab49a;
+      border-width: 0 1px 1px 0;
+      background:
+        repeating-linear-gradient(90deg, #9ab49a 0 1px, transparent 1px 6.5px),
+        repeating-linear-gradient(0deg, transparent 0 5.5px, #9ab49a 5.5px 6.5px);
+    }
+
+    .board-symbol::after {
+      position: absolute;
+      top: 13px;
+      right: 12px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #d7e6c8;
+      border: 1px solid #2a3c30;
+      content: "";
+    }
+
+    h1 { margin: 0; font-size: 29px; line-height: 1.22; font-weight: 700; letter-spacing: .06em; }
+
+    .mode { color: var(--muted); font-size: 13px; letter-spacing: .06em; }
+
+    .app-header .mode {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border: 1px solid var(--edge);
+      border-radius: 99px;
+      padding: 8px 12px;
+    }
+
+    .mode::before { width: 6px; height: 6px; border-radius: 50%; background: #a8c6a4; content: ""; }
+
+    .match { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 26px; align-items: start; }
+    .board-column { min-width: 0; }
+
+    .board-frame {
+      padding: clamp(7px, 1.1vw, 15px);
+      border: 1px solid #7a5f40;
+      border-radius: 24px;
+      background: linear-gradient(135deg, #a17b51, #916b47 52%, #745336);
+      box-shadow: 0 18px 40px #0d171373, inset 0 1px 0 #ead0a162;
+    }
+
+    .board-face {
+      position: relative;
+      aspect-ratio: 1;
+      border: 1px solid #845e36;
+      border-radius: 13px;
+      color: #50371e;
+      background:
+        repeating-linear-gradient(1deg, #6d421008 0 1px, transparent 1px 4px, #fff1cc19 4px 6px, transparent 6px 11px),
+        linear-gradient(130deg, #e8c490, var(--wood) 61%, #c99a61);
+      box-shadow: inset 0 1px 5px #6b401c60;
+      user-select: none;
+      touch-action: manipulation;
+    }
+
+    .points, .axes, .lines { position: absolute; }
+
+    .points {
+      inset: 6.25%;
+      display: grid;
+      grid-template-columns: repeat(15, minmax(0, 1fr));
+      grid-template-rows: repeat(15, minmax(0, 1fr));
+    }
+
+    .axes { display: grid; place-items: center; font-size: clamp(8px, 1vw, 12px); font-weight: 600; }
+    .axes.horizontal { left: 6.25%; right: 6.25%; grid-template-columns: repeat(15, minmax(0, 1fr)); }
+    .axes.vertical { top: 6.25%; bottom: 6.25%; grid-template-rows: repeat(15, minmax(0, 1fr)); }
+    .axes.top { top: 3.75%; transform: translateY(-50%); }
+    .axes.bottom { bottom: 3.75%; transform: translateY(50%); }
+    .axes.left { left: 3.75%; transform: translateX(-50%); }
+    .axes.right { right: 3.75%; transform: translateX(50%); }
+
+    .lines { inset: 9.16666667%; pointer-events: none; }
+    .lines i { position: absolute; display: block; background: #654522a8; }
+    .lines .row { left: 0; right: 0; height: 1px; }
+    .lines .col { top: 0; bottom: 0; width: 1px; }
+
+    .intersection {
+      position: relative;
+      display: grid;
+      place-items: center;
+      min-width: 0;
+      min-height: 0;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .intersection[aria-disabled="true"] { cursor: default; }
+    .intersection:focus-visible { outline: 2px dashed #355f48; outline-offset: -2px; }
+
+    .intersection.star::before {
+      position: absolute;
+      width: 18%;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: #664822;
+      content: "";
+    }
+
+    .stone {
+      position: relative;
+      display: inline-grid;
+      place-items: center;
+      width: 23px;
+      flex: none;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 25%, #535c55, #252d2b 47%, #101714 84%);
+      box-shadow: inset 0 0 0 1px #0005, 1px 3px 5px #0e171345;
+      pointer-events: none;
+    }
+
+    .stone.white { background: radial-gradient(circle at 32% 25%, #fffdf7 12%, #eee9d9 56%, #c9bfaa 100%); }
+    .intersection .stone { width: 85%; max-height: 85%; box-shadow: inset 0 0 0 1px #22180f41, 1px 3px 5px #412a2a50; }
+
+    .intersection.last .stone::after {
+      width: 26%;
+      aspect-ratio: 1;
+      border: 2px solid #cce4bd;
+      border-radius: 50%;
+      content: "";
+    }
+
+    .intersection.last .stone.white::after { border-color: #3e6a4c; }
+    .intersection.winner .stone { outline: 2px solid #416c43; outline-offset: 1px; }
+
+    .intersection.hinted::after {
+      position: absolute;
+      width: 60%;
+      aspect-ratio: 1;
+      border: 2px solid #3b6648;
+      border-radius: 50%;
+      background: #b8d3a955;
+      content: "";
+    }
+
+    @media (hover: hover) {
+      .board-face[data-playable="true"] .intersection[aria-disabled="false"]:hover::after {
+        position: absolute;
+        width: 85%;
+        aspect-ratio: 1;
+        border-radius: 50%;
+        background: #26302aba;
+        content: "";
+      }
+      .board-face[data-user="white"] .intersection[aria-disabled="false"]:hover::after { background: #f2eee2bb; }
+    }
+
+    .board-footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 1px 24px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .last-key { display: inline-flex; align-items: center; gap: 7px; }
+    .last-key::before { width: 8px; height: 8px; border: 1px solid var(--mint); border-radius: 50%; content: ""; }
+    .last-key[hidden] { display: none; }
+
+    .sidebar { display: grid; gap: 14px; }
+
+    .panel {
+      min-width: 0;
+      padding: 20px;
+      border: 1px solid var(--edge);
+      border-radius: 16px;
+      background: var(--panel);
+    }
+
+    .turn-line { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+    .turn-indicator { width: 8px; height: 8px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 4px #c0d9b917; }
+    .turn-indicator.thinking { background: #e8ba80; box-shadow: 0 0 0 4px #e8ba8016; }
+    .turn-indicator.finished { background: #efe7bc; box-shadow: 0 0 0 4px #efe7bc20; }
+    #status { margin: 0; font-size: 21px; line-height: 1.4; font-weight: 700; }
+
+    .players {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border: 1px solid var(--edge);
+      border-radius: 11px;
+      background: var(--recess);
+    }
+
+    .player { display: flex; align-items: center; gap: 9px; padding: 11px 10px; }
+    .player + .player { border-left: 1px solid var(--edge); }
+    .player strong { display: block; font-size: 13px; font-weight: 600; }
+    .player small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+
+    fieldset { min-width: 0; padding: 0; margin: 0 0 14px; border: 0; }
+    legend { display: block; margin-bottom: 8px; padding: 0; color: #dbe2d8; font-size: 13px; font-weight: 600; }
+
+    .segments {
+      display: flex;
+      gap: 3px;
+      padding: 3px;
+      border: 1px solid var(--edge);
+      border-radius: 10px;
+      background: var(--recess);
+    }
+
+    .segments button {
+      flex: 1;
+      min-width: 0;
+      min-height: 34px;
+      padding: 4px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .segments button:hover { color: var(--ink); }
+    .segments button[aria-pressed="true"] { border-color: #556d58; background: #34483a; color: #e2eedc; }
+
+    #pending-side { margin: -5px 0 12px; color: var(--muted); font-size: 12px; }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+    .action {
+      min-height: 40px;
+      padding: 8px 5px;
+      border: 1px solid #506154;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .action:hover, .hint:hover { background: #2d3f34; }
+    .action:disabled, .hint:disabled { opacity: .43; cursor: default; }
+    .action.primary { border-color: var(--mint); background: var(--mint); color: #203124; }
+    .action.primary:hover { background: #d4e6ce; }
+
+    .history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    h2 { margin: 0; font-size: 14px; font-weight: 700; }
+    .hint { padding: 5px 8px; border: 1px solid #4e6454; border-radius: 7px; background: transparent; color: #d3e5ce; font-size: 12px; cursor: pointer; }
+    .hint[aria-pressed="true"] { border-color: #9bb797; background: #364b3c; }
+
+    .history { list-style: none; padding: 0; margin: 10px 0 0; }
+    .history li { display: grid; grid-template-columns: 24px 1fr auto; align-items: center; min-height: 31px; gap: 6px; border-top: 1px solid #3b4b40; font-size: 12px; }
+    .history-index { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .history-side { display: flex; align-items: center; gap: 7px; }
+    .history-side .stone { width: 11px; box-shadow: none; }
+    .coordinate { color: #e4eadf; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .empty-history { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 14px 0 0; }
+
+    @media (max-width: 900px) {
+      .shell { width: calc(100% - 40px); }
+      .match { grid-template-columns: minmax(0, 1fr) 270px; gap: 18px; }
+      .panel { padding: 16px; }
+    }
+
+    @media (max-width: 720px) {
+      .shell { width: min(550px, calc(100% - 28px)); }
+      .app-header { min-height: 80px; padding: 14px 0; }
+      h1 { font-size: 23px; }
+      .identity { gap: 10px; }
+      .board-symbol { width: 36px; height: 36px; }
+      .board-symbol::after { top: 10px; right: 9px; }
+      .match { display: block; }
+      .board-frame { border-radius: 17px; }
+      .board-face { border-radius: 9px; }
+      .board-footer { padding: 12px 0 16px; }
+      .sidebar { padding-bottom: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="app-header">
+      <div class="identity">
+        <span class="board-symbol" aria-hidden="true"></span>
+        <h1>五子棋</h1>
+      </div>
+      <span class="mode">人机对弈</span>
+    </header>
+
+    <main class="match">
+      <section class="board-column" aria-label="对局棋盘">
+        <div class="board-frame">
+          <div class="board-face" id="board-face">
+            <div class="axes horizontal top" aria-hidden="true"></div>
+            <div class="axes horizontal bottom" aria-hidden="true"></div>
+            <div class="axes vertical left" aria-hidden="true"></div>
+            <div class="axes vertical right" aria-hidden="true"></div>
+            <div class="lines" aria-hidden="true"></div>
+            <div class="points" id="points" role="group" aria-label="15×15 棋盘，方向键选点，回车落子"></div>
+          </div>
+        </div>
+        <div class="board-footer">
+          <span>15 × 15 棋盘　五连及以上即胜</span>
+          <span class="last-key" id="last-key">最后一手</span>
+        </div>
+      </section>
+
+      <aside class="sidebar" aria-label="对局操作">
+        <section class="panel" aria-label="对局状态">
+          <div class="turn-line">
+            <span class="turn-indicator" id="turn-indicator" aria-hidden="true"></span>
+            <p id="status" role="status" aria-live="polite">轮到你落子</p>
+          </div>
+          <div class="players">
+            <div class="player">
+              <span class="stone" id="user-stone" aria-hidden="true"></span>
+              <div><strong>你</strong><small id="user-color">黑棋先手</small></div>
+            </div>
+            <div class="player">
+              <span class="stone white" id="computer-stone" aria-hidden="true"></span>
+              <div><strong>电脑</strong><small id="computer-color">白棋后手</small></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" aria-label="对局设置">
+          <fieldset>
+            <legend>你的执子</legend>
+            <div class="segments" id="side-options">
+              <button type="button" data-side="1" aria-pressed="true">黑棋先手</button>
+              <button type="button" data-side="2" aria-pressed="false">白棋后手</button>
+            </div>
+          </fieldset>
+          <p id="pending-side" role="status" hidden>重新开局后换边</p>
+          <fieldset>
+            <legend>电脑难度</legend>
+            <div class="segments" id="level-options">
+              <button type="button" data-level="easy" aria-pressed="false">简单</button>
+              <button type="button" data-level="medium" aria-pressed="true">中等</button>
+              <button type="button" data-level="hard" aria-pressed="false">困难</button>
+            </div>
+          </fieldset>
+          <div class="actions">
+            <button class="action" id="undo" type="button">悔棋</button>
+            <button class="action primary" id="restart" type="button">重新开局</button>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="history-title">
+          <div class="history-head">
+            <h2 id="history-title">最近落子</h2>
+            <button class="hint" id="hint" type="button" aria-pressed="false">落子提示</button>
+          </div>
+          <ol class="history" id="history"></ol>
+          <p class="empty-history" id="empty-history" hidden>落子后会在这里显示坐标。</p>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+    const size = 15;
+    const black = 1;
+    const white = 2;
+    const directions = [[1, 0], [0, 1], [1, 1], [1, -1]];
+    const colorNames = ['', '黑棋', '白棋'];
+    const colorSettings = ['', '黑棋先手', '白棋后手'];
+    const board = Array(size * size).fill(0);
+    const history = [];
+    const positions = [];
+    const face = document.querySelector('#board-face');
+    const points = document.querySelector('#points');
+    const status = document.querySelector('#status');
+    const turnIndicator = document.querySelector('#turn-indicator');
+    const historyList = document.querySelector('#history');
+    const undoButton = document.querySelector('#undo');
+    const hintButton = document.querySelector('#hint');
+    const sideButtons = [...document.querySelectorAll('[data-side]')];
+    const difficultyButtons = [...document.querySelectorAll('[data-level]')];
+
+    let userSide = black;
+    let selectedSide = black;
+    let difficulty = 'medium';
+    let turn = black;
+    let winLine = [];
+    let hintActive = false;
+    let focusedIndex = 112;
+    let computerTimer = null;
+
+    function indexAt(row, col) { return row * size + col; }
+    function columnName(col) { return String.fromCharCode(65 + col); }
+    function coordinate(index) { return `${columnName(index % size)}${Math.floor(index / size) + 1}`; }
+    function other(player) { return player === black ? white : black; }
+    function finished() { return winLine.length > 0 || history.length === board.length; }
+    function userCanPlay() { return !finished() && turn === userSide; }
+
+    function makeStone(player) {
+      const stone = document.createElement('span');
+      stone.className = player === white ? 'stone white' : 'stone';
+      stone.setAttribute('aria-hidden', 'true');
+      return stone;
+    }
+
+    function createBoard() {
+      const lines = document.querySelector('.lines');
+      for (let n = 0; n < size; n++) {
+        for (const [direction, axis] of [['row', 'top'], ['col', 'left']]) {
+          const line = document.createElement('i');
+          line.className = direction;
+          line.style[axis] = `${100 * n / (size - 1)}%`;
+          lines.append(line);
+        }
+        for (const axis of document.querySelectorAll('.axes')) {
+          const label = document.createElement('span');
+          label.textContent = axis.classList.contains('vertical') ? n + 1 : columnName(n);
+          axis.append(label);
+        }
+      }
+
+      const stars = new Set([indexAt(3, 3), indexAt(3, 11), 112, indexAt(11, 3), indexAt(11, 11)]);
+      board.forEach((_, index) => {
+        const point = document.createElement('button');
+        point.type = 'button';
+        point.className = stars.has(index) ? 'intersection star' : 'intersection';
+        point.dataset.index = index;
+        point.tabIndex = index === focusedIndex ? 0 : -1;
+        positions.push(point);
+        points.append(point);
+      });
+    }
+
+    function lineThrough(index, player, rowStep, colStep) {
+      const row = Math.floor(index / size);
+      const col = index % size;
+      const line = [index];
+      for (const sign of [-1, 1]) {
+        let r = row + sign * rowStep;
+        let c = col + sign * colStep;
+        while (r >= 0 && r < size && c >= 0 && c < size && board[indexAt(r, c)] === player) {
+          line.push(indexAt(r, c));
+          r += sign * rowStep;
+          c += sign * colStep;
+        }
+      }
+      return line;
+    }
+
+    function suggest(player) {
+      const weights = [0, 0, 7, 25, 110];
+      const moves = [];
+      board.forEach((cell, index) => {
+        if (cell) return;
+        const distance = Math.abs(index % size - 7) + Math.abs(Math.floor(index / size) - 7);
+        let score = (14 - distance) / 4;
+        for (const [rowStep, colStep] of directions) {
+          const attack = lineThrough(index, player, rowStep, colStep).length;
+          const defense = lineThrough(index, other(player), rowStep, colStep).length;
+          score += attack >= 5 ? 20000 : weights[attack];
+          score += defense >= 5 ? 10000 : weights[defense] * .9;
+        }
+        moves.push({index, score});
+      });
+      return moves.sort((a, b) => b.score - a.score);
+    }
+
+    function place(index) {
+      board[index] = turn;
+      history.push({index, player: turn});
+      winLine = directions.flatMap(([rowStep, colStep]) => {
+        const line = lineThrough(index, turn, rowStep, colStep);
+        return line.length >= 5 ? line : [];
+      });
+      if (!finished()) turn = other(turn);
+    }
+
+    function render() {
+      const playable = userCanPlay();
+      const last = history.at(-1);
+      const hints = hintActive && playable ? suggest(userSide).slice(0, 3).map(move => move.index) : [];
+      const thinking = !finished() && !playable;
+      face.dataset.playable = playable;
+      face.dataset.user = userSide === white ? 'white' : 'black';
+
+      board.forEach((player, index) => {
+        const point = positions[index];
+        if (point.dataset.player !== String(player)) {
+          point.replaceChildren(...(player ? [makeStone(player)] : []));
+          point.dataset.player = player;
+        }
+        const isLast = last?.index === index;
+        const isHint = hints.includes(index);
+        point.classList.toggle('last', isLast);
+        point.classList.toggle('winner', winLine.includes(index));
+        point.classList.toggle('hinted', isHint);
+        point.setAttribute('aria-disabled', String(!playable || Boolean(player)));
+        const state = player ? colorNames[player] : '空位';
+        point.setAttribute('aria-label', `${coordinate(index)}，${state}${isLast ? '，最后一手' : ''}${isHint ? '，推荐落点' : ''}`);
+      });
+
+      let statusText = '轮到你落子';
+      if (winLine.length) statusText = last.player === userSide ? '你赢了' : '电脑获胜';
+      else if (finished()) statusText = '本局平局';
+      else if (thinking) statusText = '电脑思考中';
+      if (status.textContent !== statusText) status.textContent = statusText;
+      turnIndicator.classList.toggle('thinking', thinking);
+      turnIndicator.classList.toggle('finished', finished());
+
+      document.querySelector('#user-stone').classList.toggle('white', userSide === white);
+      document.querySelector('#computer-stone').classList.toggle('white', userSide === black);
+      document.querySelector('#user-color').textContent = colorSettings[userSide];
+      document.querySelector('#computer-color').textContent = colorSettings[other(userSide)];
+      document.querySelector('#pending-side').hidden = selectedSide === userSide;
+      document.querySelector('#last-key').hidden = !last;
+      document.querySelector('#empty-history').hidden = Boolean(last);
+      sideButtons.forEach(button => button.setAttribute('aria-pressed', Number(button.dataset.side) === selectedSide));
+      difficultyButtons.forEach(button => button.setAttribute('aria-pressed', button.dataset.level === difficulty));
+      undoButton.disabled = !history.some(move => move.player === userSide);
+      hintButton.disabled = !playable;
+      hintButton.setAttribute('aria-pressed', String(hintActive));
+
+      const recent = history.slice(-3).reverse().map(({index, player}, offset) => {
+        const item = document.createElement('li');
+        const number = document.createElement('span');
+        const side = document.createElement('span');
+        const name = document.createElement('span');
+        number.className = 'history-index';
+        number.textContent = history.length - offset;
+        side.className = 'history-side';
+        side.append(makeStone(player), colorNames[player]);
+        name.className = 'coordinate';
+        name.textContent = coordinate(index);
+        item.append(number, side, name);
+        return item;
+      });
+      historyList.replaceChildren(...recent);
+    }
+
+    function scheduleComputer() {
+      if (finished() || turn === userSide) return;
+      computerTimer = window.setTimeout(() => {
+        computerTimer = null;
+        const options = suggest(turn);
+        const range = {easy: 8, medium: 3, hard: 1}[difficulty];
+        const count = options[0].score >= 10000 ? 1 : Math.min(range, options.length);
+        place(options[Math.floor(Math.random() * count)].index);
+        render();
+      }, 500);
+    }
+
+    function resetGame() {
+      window.clearTimeout(computerTimer);
+      computerTimer = null;
+      board.fill(0);
+      history.length = 0;
+      winLine = [];
+      hintActive = false;
+      turn = black;
+    }
+
+    function setFocusPoint(index) {
+      positions[focusedIndex].tabIndex = -1;
+      positions[index].tabIndex = 0;
+      focusedIndex = index;
+    }
+
+    points.addEventListener('click', event => {
+      const point = event.target.closest('[data-index]');
+      if (!point) return;
+      const index = Number(point.dataset.index);
+      setFocusPoint(index);
+      if (!userCanPlay() || board[index]) return;
+      hintActive = false;
+      place(index);
+      render();
+      scheduleComputer();
+    });
+
+    points.addEventListener('keydown', event => {
+      const step = {ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1]}[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const row = Math.min(size - 1, Math.max(0, Math.floor(focusedIndex / size) + step[0]));
+      const col = Math.min(size - 1, Math.max(0, focusedIndex % size + step[1]));
+      setFocusPoint(indexAt(row, col));
+      positions[focusedIndex].focus();
+    });
+
+    sideButtons.forEach(button => button.addEventListener('click', () => {
+      selectedSide = Number(button.dataset.side);
+      render();
+    }));
+
+    difficultyButtons.forEach(button => button.addEventListener('click', () => {
+      difficulty = button.dataset.level;
+      render();
+    }));
+
+    document.querySelector('#restart').addEventListener('click', () => {
+      userSide = selectedSide;
+      resetGame();
+      setFocusPoint(112);
+      render();
+      scheduleComputer();
+    });
+
+    undoButton.addEventListener('click', () => {
+      const lastUserMove = history.findLastIndex(move => move.player === userSide);
+      if (lastUserMove < 0) return;
+      const retained = history.slice(0, lastUserMove);
+      resetGame();
+      retained.forEach(move => place(move.index));
+      render();
+    });
+
+    hintButton.addEventListener('click', () => {
+      hintActive = !hintActive;
+      render();
+    });
+
+    createBoard();
+    const preview = [[7, 7], [7, 8], [8, 7], [6, 7], [8, 6], [8, 8], [7, 6], [9, 9], [6, 6], [5, 6], [7, 5], [7, 4]];
+    preview.forEach(([row, col]) => place(indexAt(row, col)));
+    render();
+  </script>
+</body>
+</html>
