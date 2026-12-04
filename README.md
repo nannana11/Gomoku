@@ -1,6 +1,27 @@
 # 智能五子棋
 
-基于 C++17 和 Qt 6 Widgets 的离线人机对弈。支持 15×15 无禁手规则、三档难度、后台推理、局面评估、候选落点、悔棋、认输和 JSON 棋谱复盘。
+基于 C++17 和 Qt 6 Widgets 的离线五子棋。采用 15×15 无禁手规则，五连及以上获胜。支持三档难度、局面评估、落子提示、悔棋、认输和 JSON 棋谱复盘。
+
+![Qt 模拟版实际运行界面](docs/assets/desktop-mock.png)
+
+## 快速运行 Windows 模拟版
+
+如果已经拿到 `Gomoku-Mock-Windows-x64.zip`，解压完整目录后运行 `gomoku.exe`。底栏显示「模拟」，电脑使用内置 Mock 引擎。可在「棋谱复盘」导入 [示例棋谱](examples/demo-game.json)。
+
+从源码打包需要 Qt 6 Widgets、与 Qt 配套的 MinGW-w64，以及 CMake 和 Ninja。在仓库根目录执行以下命令，并按本机安装位置替换工具路径。成功后，便携包位于 `dist/Gomoku-Mock-Windows-x64.zip`。
+
+```powershell
+./scripts/package-mock-windows.ps1 `
+  -QtRoot 'D:/Toolchains/Qt/6.8.3/mingw_64' `
+  -MingwBin 'D:/Toolchains/Qt/Tools/mingw1310_64/bin' `
+  -CMakeBin 'D:/Toolchains/GCC/mingw64/bin'
+```
+
+加上 `-Screenshots` 可在有中文字体的环境中同时输出两种窗口尺寸的截图。操作细节见 [使用说明](docs/使用说明.md)。
+
+## 当前验收状态
+
+本地 Release 回归中，Mock 构建通过 8 项测试，使用合成模型的 ONNX 构建通过 12 项测试。正式版本待训练权重及 PyTorch 对照数据交付后，执行数值一致性、100 局合法性、推理预算和 Windows 部署验证。[验收记录](docs/验收记录.md)
 
 ## 文件结构
 
@@ -25,28 +46,14 @@ Gomoku/
 
 源码、文档、示例和生成脚本属于 Git 提交范围。本地构建目录、发布包、模型权重和对照数据通过 `.gitignore` 排除。`build/archive/` 中的旧 CMake 缓存保存了归档前的绝对路径。重新验证时配置新的 `build/mock` 或 `build/onnx`。
 
-## 运行 Windows 模拟版
-
-解压 `dist/Gomoku-Mock-Windows-x64.zip` 后运行 `gomoku.exe`。底栏的「模拟」表示本地 Mock 引擎。可打开 [使用说明](docs/使用说明.md) 或在「棋谱复盘」导入 [示例棋谱](examples/demo-game.json)。
-
 ## 构建与测试
 
-需要 Qt 6.5 及以上、CMake 3.21 及以上和兼容的 C++17 编译器。本地验收使用 Windows x64、Qt 6.8.3、MinGW-w64 13.1、CMake 4.4.3 和 Ninja 1.13.2。工具链的 `bin` 目录应在 `PATH` 中。Qt 6.8.3 的 Windows `moc` 在本机中文绝对路径下无法生成文件，使用 ASCII 源码和构建路径，或使用下方脚本自动暂存。
+需要 Qt 6.5 及以上、CMake 3.21 及以上和兼容的 C++17 编译器。本地验收使用 Windows x64、Qt 6.8.3、MinGW-w64 13.1、CMake 4.4.3 和 Ninja 1.13.2。工具链的 `bin` 目录应在 `PATH` 中。Qt 6.8.3 的 Windows `moc` 在本机中文绝对路径下无法生成文件，使用 ASCII 源码和构建路径，或使用[打包脚本](#快速运行-windows-模拟版)自动暂存。
 
 ```powershell
 cmake -S . -B build/mock -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
 cmake --build build/mock --parallel
 ctest --test-dir build/mock --output-on-failure
-```
-
-当前工作区可以直接重建、测试并打包。`-Screenshots` 同时输出两个窗口尺寸的 QA 截图，需本机有中文字体。
-
-```powershell
-./scripts/package-mock-windows.ps1 `
-  -QtRoot 'D:/Toolchains/Qt/6.8.3/mingw_64' `
-  -MingwBin 'D:/Toolchains/Qt/Tools/mingw1310_64/bin' `
-  -CMakeBin 'D:/Toolchains/GCC/mingw64/bin' `
-  -Screenshots
 ```
 
 只构建标准 C++ 引擎演示时，配置 `-DGOMOKU_BUILD_DESKTOP=OFF`。Mock 演示运行 `gomoku_demo.exe`，正式演示加上模型文件路径。
