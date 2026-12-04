@@ -1,0 +1,8 @@
+/build*/
+/dist/
+/.qt/
+/models/*.onnx
+/models/*.onnx.data
+/models/*.gmkref
+__pycache__/
+*.pyc
