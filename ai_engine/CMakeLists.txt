@@ -10,5 +10,15 @@ add_library(gomoku_ai STATIC
 )
 target_include_directories(gomoku_ai PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
+# 自动检测 ONNX Runtime（若未安装则自动回退到纯 C++ 启发式基线）
+find_package(onnxruntime QUIET)
+if(onnxruntime_FOUND)
+    target_compile_definitions(gomoku_ai PRIVATE USE_ONNXRUNTIME)
+    target_link_libraries(gomoku_ai PRIVATE onnxruntime::onnxruntime)
+    message(STATUS "GomokuAI: ONNX Runtime found, neural MCTS enabled.")
+else()
+    message(STATUS "GomokuAI: ONNX Runtime not found, using heuristic fallback.")
+endif()
+
 add_executable(demo_test demo_test.cpp)
 target_link_libraries(demo_test PRIVATE gomoku_ai)
