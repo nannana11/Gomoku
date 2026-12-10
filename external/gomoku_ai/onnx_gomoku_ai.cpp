@@ -489,6 +489,12 @@ AIResponse predict(Ort::Session& session, const AIRequest& request, Clock::time_
         forceMove(response, immediateWins, request.top_k);
         return response;
     }
+    if (mustBlock.size() > 1) {
+        // A single move cannot cover multiple distinct winning points.
+        response.win_rate = 0.0;
+        forceMove(response, mustBlock, request.top_k);
+        return response;
+    }
 
     const auto budget = std::chrono::milliseconds(request.time_budget_ms);
     const auto cleanupAllowance = std::min(std::chrono::milliseconds(20), budget / 4);

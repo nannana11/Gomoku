@@ -2,6 +2,8 @@
 
 #include "controller/GameController.h"
 #include "ui/BoardWidget.h"
+#include "ui/MascotPanel.h"
+#include "ui/MascotReactions.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -12,6 +14,7 @@
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QIcon>
 #include <QLabel>
@@ -55,6 +58,8 @@ QLabel#evaluation { color: #6345a5; font-size: 22px; font-weight: 700; }
 QLabel#turn { color: #5b3d91; font-weight: 700; }
 QLabel#engineStatus { color: #483963; font-weight: 650; }
 QLabel#player { color: #352849; background: #f5f0fb; border-radius: 7px; padding: 7px 9px; }
+QLabel#mascotStatus { color: #584771; font-size: 16px; font-weight: 700; }
+QFrame#mascotPanel { background: rgba(253,249,244,238); border: 1px solid #e3d8ea; border-radius: 13px; }
 QFrame#card { background: rgba(255,253,255,231); border: 1px solid #e2d5ec; border-radius: 13px; }
 QFrame#statusBar { background: rgba(255,253,255,220); border: 1px solid #e3d8eb; border-radius: 10px; }
 QPushButton {
@@ -65,6 +70,7 @@ QPushButton:hover { background: #f2e9ff; border-color: #b8a1d5; }
 QPushButton:focus { border: 2px solid #9a78d1; padding: 2px 8px; }
 QPushButton:pressed, QPushButton:checked { background: #eee2fb; border-color: #9b79cb; color: #492b80; }
 QPushButton:disabled { color: #8b8198; background: #f3eef5; border-color: #e8dfec; }
+QPushButton#mascotSkip { min-height: 16px; padding: 0 6px; color: #584771; }
 QPushButton#primary {
     color: white; font-weight: 650; border: 1px solid #694bb5;
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #9265d1, stop:1 #6544aa);
@@ -430,7 +436,7 @@ class CandidateMap final : public QWidget {
 public:
     CandidateMap()
     {
-        setFixedSize(87, 87);
+        setFixedSize(75, 75);
         setAccessibleName(QStringLiteral("候选落点在棋盘上的分布"));
     }
 
@@ -495,6 +501,11 @@ MainWindow::MainWindow(game::GameController* controller, QString engineMode, QWi
     resize(1440, 850);
 
     connect(controller_, &game::GameController::stateChanged, this, &MainWindow::refreshGame);
+    mascotReactions_ = new mascot::Reactions(controller_, this);
+    mascotPanel_->setPreferences(settings_.mascot);
+    connect(mascotReactions_, &mascot::Reactions::changed, mascotPanel_, &MascotPanel::present);
+    connect(mascotPanel_, &MascotPanel::skipRequested, mascotReactions_, &mascot::Reactions::skip);
+    mascotReactions_->setEnabled(settings_.mascot.enabled);
     controller_->startGame(settings_.defaults);
     refreshGame();
 }
@@ -638,9 +649,10 @@ QWidget* MainWindow::buildGameControls()
 QWidget* MainWindow::buildAnalysis()
 {
     auto* panel = new QWidget;
-    auto* layout = column(panel, 0, 11);
+    auto* layout = column(panel, 0, 9);
     auto* evaluation = contents(card(layout, QStringLiteral("局面评估")));
-    evaluation->addWidget(label(QStringLiteral("AI 估计胜率"), QStringLiteral("subtle")));
+    evaluationCaption_ = label({}, QStringLiteral("subtle"));
+    evaluation->addWidget(evaluationCaption_);
     evaluation_ = label({}, QStringLiteral("evaluation"));
     evaluation->addWidget(evaluation_);
     winRate_ = new WinRateBar;
@@ -648,6 +660,9 @@ QWidget* MainWindow::buildAnalysis()
     evaluationScope_ = label({}, QStringLiteral("subtle"));
     evaluationScope_->setWordWrap(true);
     evaluation->addWidget(evaluationScope_);
+
+    mascotPanel_ = new MascotPanel;
+    layout->addWidget(mascotPanel_);
 
     auto* recommendations = contents(card(layout, QStringLiteral("AI 推荐落点")));
     auto* grid = row();
@@ -666,6 +681,7 @@ QWidget* MainWindow::buildAnalysis()
     historyPanel->addWidget(historyCount_);
     history_ = moveTable(2);
     history_->setObjectName(QStringLiteral("liveHistory"));
+    history_->setMinimumHeight(62);
     historyPanel->addWidget(history_, 1);
     layout->addStretch();
     return panel;
@@ -766,6 +782,59 @@ QWidget* MainWindow::buildSettingsPage()
     auto* save = button(QStringLiteral("保存设置"), QStringLiteral("primary"));
     contents(panel)->addWidget(save, 0, Qt::AlignLeft);
     connect(save, &QPushButton::clicked, this, &MainWindow::saveSettings);
+
+    auto* companions = card(layout, QStringLiteral("角色互动"));
+    companions->setMaximumWidth(520);
+    auto* toggles = new QGridLayout;
+    toggles->setHorizontalSpacing(18);
+    toggles->setVerticalSpacing(7);
+    const auto checkbox = [](const QString& caption, const QString& name, bool checked) {
+        auto* item = new QCheckBox(caption);
+        item->setObjectName(name);
+        item->setChecked(checked);
+        return item;
+    };
+    const auto& preferences = settings_.mascot;
+    mascotEnabled_ = checkbox(QStringLiteral("启用棋盘伙伴"), QStringLiteral("mascotEnabled"), preferences.enabled);
+    mascotAnimated_ = checkbox(QStringLiteral("播放动作"), QStringLiteral("mascotAnimated"), preferences.animated);
+    mascotSubtitles_ = checkbox(QStringLiteral("显示原版字幕"), QStringLiteral("mascotSubtitles"), preferences.subtitles);
+    mascotSound_ = checkbox(QStringLiteral("播放语音与音效"), QStringLiteral("mascotSound"), preferences.sound);
+    mascotTeasing_ = checkbox(QStringLiteral("允许调侃素材"), QStringLiteral("mascotTeasing"), preferences.teasing);
+    toggles->addWidget(mascotEnabled_, 0, 0, 1, 2);
+    toggles->addWidget(mascotAnimated_, 1, 0);
+    toggles->addWidget(mascotSubtitles_, 1, 1);
+    toggles->addWidget(mascotSound_, 2, 0);
+    toggles->addWidget(mascotTeasing_, 2, 1);
+    contents(companions)->addLayout(toggles);
+
+    auto* volume = row();
+    auto* volumeLabel = label(QStringLiteral("音量"));
+    mascotVolume_ = new QSlider(Qt::Horizontal);
+    mascotVolume_->setObjectName(QStringLiteral("mascotVolume"));
+    mascotVolume_->setAccessibleName(QStringLiteral("角色互动音量"));
+    mascotVolume_->setRange(0, 100);
+    mascotVolume_->setTracking(false);
+    mascotVolume_->setValue(preferences.volume);
+    volumeLabel->setBuddy(mascotVolume_);
+    volume->addWidget(volumeLabel);
+    volume->addWidget(mascotVolume_, 1);
+    auto* level = label(QStringLiteral("%1%").arg(preferences.volume), QStringLiteral("subtle"));
+    volume->addWidget(level);
+    contents(companions)->addLayout(volume);
+    mascotSettingsMessage_ = label(MascotPanel::supportsSound()
+        ? QStringLiteral("纸兔与溪獭为原创角色，当前配备原创提示音。")
+        : QStringLiteral("纸兔与溪獭为原创角色，当前平台以无声方式展示。"), QStringLiteral("subtle"));
+    mascotSettingsMessage_->setWordWrap(true);
+    contents(companions)->addWidget(mascotSettingsMessage_);
+    for (auto* option : {mascotEnabled_, mascotAnimated_, mascotSubtitles_, mascotSound_, mascotTeasing_}) {
+        connect(option, &QCheckBox::toggled, this, &MainWindow::applyMascotSettings);
+    }
+    connect(mascotVolume_, &QSlider::valueChanged, this, [this, level](int value) {
+        level->setText(QStringLiteral("%1%").arg(value));
+        applyMascotSettings();
+    });
+    mascotSound_->setEnabled(MascotPanel::supportsSound());
+    mascotVolume_->setEnabled(MascotPanel::supportsSound() && preferences.sound);
     layout->addStretch();
     return page;
 }
@@ -815,6 +884,9 @@ void MainWindow::showPage(int index)
     if (pages_->currentIndex() == index)
         return;
     const bool replayActive = index == ReplayPage;
+    if (index != GamePage) {
+        mascotReactions_->setEnabled(false);
+    }
     controller_->setReplayActive(replayActive);
     pages_->setCurrentIndex(index);
     navButtons_[static_cast<std::size_t>(index)]->setChecked(true);
@@ -822,6 +894,9 @@ void MainWindow::showPage(int index)
         useLiveRecord();
     else if (replayActive)
         refreshReplay();
+    if (index == GamePage) {
+        mascotReactions_->setEnabled(settings_.mascot.enabled);
+    }
     refreshGame();
 }
 
@@ -876,6 +951,9 @@ void MainWindow::refreshAnalysis()
 {
     const auto& analysis = controller_->analysis();
     const auto aiSide = game::RulesEngine::opponent(controller_->options().human);
+    const bool hasCurrentAnalysis = analysis && analysis->revision == controller_->revision();
+    evaluationCaption_->setText(analysis && analysis->blackWinRate && !hasCurrentAnalysis
+        ? QStringLiteral("电脑落子前估计") : QStringLiteral("AI 估计胜率"));
     if (analysis && analysis->blackWinRate) {
         const double black = *analysis->blackWinRate;
         const double ai = aiSide == Player::BLACK ? black : 1.0 - black;
@@ -891,7 +969,7 @@ void MainWindow::refreshAnalysis()
     }
     std::vector<gomoku::CandidateMove> candidates;
     QStringList suggestions;
-    if (analysis && analysis->revision == controller_->revision()) {
+    if (hasCurrentAnalysis) {
         candidates = analysis->candidates;
         for (const auto& move : candidates) {
             suggestions << QStringLiteral("%1.  %2    %3%").arg(suggestions.size() + 1)
@@ -1007,4 +1085,21 @@ void MainWindow::saveSettings()
     selectValue(nextBudget_, settings_.defaults.budgetMs, true);
     settingsMessage_->setText(QStringLiteral("已保存，下局生效。"));
     refreshGame();
+}
+
+void MainWindow::applyMascotSettings()
+{
+    auto& preferences = settings_.mascot;
+    preferences.enabled = mascotEnabled_->isChecked();
+    preferences.animated = mascotAnimated_->isChecked();
+    preferences.subtitles = mascotSubtitles_->isChecked();
+    preferences.sound = mascotSound_->isChecked();
+    preferences.teasing = mascotTeasing_->isChecked();
+    preferences.volume = mascotVolume_->value();
+    mascotVolume_->setEnabled(MascotPanel::supportsSound() && preferences.sound);
+    mascotReactions_->setEnabled(preferences.enabled && pages_->currentIndex() == GamePage);
+    mascotPanel_->setPreferences(preferences);
+    if (!game::SettingsService::save(settings_)) {
+        mascotSettingsMessage_->setText(QStringLiteral("角色设置已生效，本地保存失败。"));
+    }
 }

@@ -14,7 +14,12 @@ set(GOMOKU_ENGINE_LIBRARIES "" CACHE STRING "Semicolon-separated paths to formal
 set(GOMOKU_ENGINE_INCLUDE_DIRS "" CACHE STRING "Semicolon-separated formal engine include directories")
 set(GOMOKU_ENGINE_RUNTIME_FILES "" CACHE STRING "Semicolon-separated formal runtime files to stage")
 set(GOMOKU_ONNXRUNTIME_ROOT "" CACHE PATH "Root of a CPU ONNX Runtime C/C++ SDK")
-set(GOMOKU_MODEL_FILE "" CACHE FILEPATH "Optional ONNX model to stage next to the app")
+set(default_model "")
+if(NOT GOMOKU_ENGINE_SOURCES AND NOT GOMOKU_ENGINE_LIBRARIES AND NOT GOMOKU_DIAGNOSTIC_BUILD
+        AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ai_engine/gomoku_model.onnx")
+    set(default_model "${CMAKE_CURRENT_SOURCE_DIR}/ai_engine/gomoku_model.onnx")
+endif()
+set(GOMOKU_MODEL_FILE "${default_model}" CACHE FILEPATH "ONNX model to stage next to the app")
 set(GOMOKU_TEST_FIXTURE_DIR "" CACHE PATH "Optional directory from tests/fixtures/make_onnx_fixtures.py")
 
 include(CTest)
@@ -187,8 +192,16 @@ target_link_libraries(gomoku_logic PUBLIC Qt6::Core gomoku_engine)
 add_library(gomoku_widgets STATIC
     src/ui/BoardWidget.cpp
     src/ui/MainWindow.cpp
+    src/ui/MascotReactions.cpp
+    src/ui/MascotAssets.cpp
+    src/ui/MascotFinale.cpp
+    src/ui/MascotPortrait.cpp
+    src/ui/MascotPanel.cpp
 )
 target_link_libraries(gomoku_widgets PUBLIC Qt6::Widgets gomoku_logic)
+if(WIN32)
+    target_link_libraries(gomoku_widgets PRIVATE winmm)
+endif()
 
 qt_add_executable(gomoku WIN32 src/main.cpp)
 target_link_libraries(gomoku PRIVATE gomoku_widgets)
@@ -218,11 +231,16 @@ if(BUILD_TESTING)
     add_executable(tst_game tests/tst_game.cpp)
     add_executable(tst_record tests/tst_record.cpp)
     add_executable(tst_ui tests/tst_ui.cpp)
-    foreach(test_target IN ITEMS tst_game tst_record tst_ui)
+    add_executable(tst_mascot tests/tst_mascot.cpp)
+    foreach(test_target IN ITEMS tst_game tst_record)
         target_link_libraries(${test_target} PRIVATE gomoku_logic Qt6::Test)
         add_test(NAME ${test_target} COMMAND ${test_target})
     endforeach()
-    target_link_libraries(tst_ui PRIVATE gomoku_widgets)
+    target_link_libraries(tst_ui PRIVATE Qt6::Test gomoku_widgets)
+    add_test(NAME tst_ui COMMAND tst_ui -o -,txt)
+    target_link_libraries(tst_mascot PRIVATE Qt6::Test gomoku_widgets)
+    add_test(NAME tst_mascot COMMAND tst_mascot)
+    set_tests_properties(tst_mascot PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     target_compile_definitions(tst_ui PRIVATE GOMOKU_USE_MOCK=$<BOOL:${GOMOKU_USE_MOCK}>)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/gomoku.qrc")
         target_sources(tst_ui PRIVATE resources/gomoku.qrc)

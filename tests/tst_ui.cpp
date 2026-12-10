@@ -2,24 +2,33 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontMetrics>
+#include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
 #include <QSlider>
 #include <QSpinBox>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
+
+#include <algorithm>
+#include <array>
 
 #include "ai/AIService.h"
 #include "controller/GameController.h"
 #include "services/RecordService.h"
 #include "ui/BoardWidget.h"
 #include "ui/MainWindow.h"
+#include "ui/MascotAssets.h"
+#include "ui/MascotPanel.h"
 
 namespace {
 
@@ -91,6 +100,30 @@ bool chooseFile(QPushButton* trigger, const QString& file)
     });
 }
 
+class ScenarioAI final : public AIService {
+public:
+    void initialize(const QString&) override { emit initialized(true, {}); }
+    void submit(quint64 id, gomoku::AIRequest) override { pending_ = id; }
+    void invalidate() override { pending_.reset(); }
+
+    bool reply(gomoku::Move move)
+    {
+        if (!pending_) {
+            return false;
+        }
+        const auto id = *pending_;
+        pending_.reset();
+        gomoku::AIResponse response;
+        response.ok = true;
+        response.best_move = move;
+        emit responseReady(id, response);
+        return true;
+    }
+
+private:
+    std::optional<quint64> pending_;
+};
+
 } // namespace
 
 class UiTest final : public QObject {
@@ -104,6 +137,9 @@ private slots:
     void playsRestartsAndResignsThroughControls();
     void replaysAndRoundTripsJsonWithoutChangingLiveGame();
     void persistsDefaultsThroughSettings();
+    void loadsMascotAssetsAndFallsBack();
+    void presentsMascotThroughGameAndSettings();
+    void comparesReplyLatencyWithMascot();
 
 private:
     QTemporaryDir config_;
@@ -404,6 +440,273 @@ void UiTest::persistsDefaultsThroughSettings()
     QCOMPARE(restoredController.options().difficulty, Difficulty::HARD);
     QCOMPARE(restoredController.options().budgetMs, 1500);
     QVERIFY(!restoredController.options().showCandidates);
+}
+
+void UiTest::loadsMascotAssetsAndFallsBack()
+{
+    using mascot::Reaction;
+    mascot::Assets builtIn(QStringLiteral(":/gomoku/mascot"), 77);
+    const auto first = builtIn.pick(Reaction::Win, false);
+    const auto second = builtIn.pick(Reaction::Win, false);
+    QVERIFY(first && second);
+    QVERIFY(first->id != second->id);
+    QCOMPARE(first->role, QStringLiteral("纸兔"));
+    QVERIFY(first->subtitle.isEmpty());
+    QFile audio(first->audio);
+    QVERIFY(audio.open(QIODevice::ReadOnly));
+    QCOMPARE(audio.read(4), QByteArray("RIFF"));
+
+    QTemporaryDir missing;
+    QVERIFY(missing.isValid());
+    QVERIFY(!mascot::Assets(missing.path(), 1).pick(Reaction::Win, false));
+    QFile manifest(missing.filePath(QStringLiteral("manifest.json")));
+    QVERIFY(manifest.open(QIODevice::WriteOnly));
+    const QByteArray data = R"({"version":1,"clips":[
+      {"id":"unverified","state":"win","role":"placeholder","source":"candidate",
+       "license":"unknown","redistributable":false},
+      {"id":"broken","state":"lose","role":"fallback","source":"example","license":"example",
+       "redistributable":true,"image":"missing.gif","audio":"../outside.wav","subtitle":"missing line"},
+      {"id":"tease","state":"undo","role":"fallback","source":"example","license":"example",
+       "redistributable":true,"teasing":true}
+    ]})";
+    QCOMPARE(manifest.write(data), data.size());
+    manifest.close();
+    mascot::Assets fallback(missing.path(), 1);
+    QVERIFY(!fallback.pick(Reaction::Win, true));
+    QVERIFY(!fallback.pick(Reaction::Undo, false));
+    QVERIFY(fallback.pick(Reaction::Undo, true));
+    QVERIFY(!fallback.pick(Reaction::Lose, false));
+
+    QTemporaryDir personalFiles;
+    QVERIFY(personalFiles.isValid());
+    QPixmap photo(16, 16);
+    photo.fill(Qt::magenta);
+    QVERIFY(photo.save(personalFiles.filePath(QStringLiteral("photo.png"))));
+    QFile localManifest(personalFiles.filePath(QStringLiteral("manifest.json")));
+    QVERIFY(localManifest.open(QIODevice::WriteOnly));
+    const QByteArray personalData = R"({"version":1,"clips":[
+      {"id":"local-photo","state":"win","role":"personal","source":"local test",
+       "personalOnly":true,"redistributable":false,"image":"photo.png"},
+      {"id":"packaged-photo","state":"lose","role":"regular","source":"test","license":"test",
+       "redistributable":true,"image":"photo.png"}
+    ]})";
+    QCOMPARE(localManifest.write(personalData), personalData.size());
+    localManifest.close();
+    mascot::Assets packaged(personalFiles.path(), 1);
+    QVERIFY(!packaged.pick(Reaction::Win, true));
+    QVERIFY(packaged.pick(Reaction::Lose, true));
+    builtIn.loadPersonal(personalFiles.path());
+    const auto personalWin = builtIn.pick(Reaction::WinStreak, false);
+    QVERIFY(personalWin);
+    QCOMPARE(personalWin->id, QStringLiteral("local-photo"));
+    QCOMPARE(personalWin->image, personalFiles.filePath(QStringLiteral("photo.png")));
+    const auto originalLoss = builtIn.pick(Reaction::Lose, false);
+    QVERIFY(originalLoss);
+    QCOMPARE(originalLoss->role, QStringLiteral("溪獭"));
+}
+
+void UiTest::presentsMascotThroughGameAndSettings()
+{
+    using gomoku::Player;
+    ScenarioAI engine;
+    game::GameController controller(&engine);
+    MainWindow window(&controller, QStringLiteral("确定性测试"));
+    window.resize(1100, 700);
+    window.show();
+    controller.initialize(QStringLiteral("scenario"));
+    auto* mascot = window.findChild<MascotPanel*>();
+    auto* state = window.findChild<QLabel*>(QStringLiteral("mascotStatus"));
+    auto* portrait = window.findChild<QWidget*>(QStringLiteral("mascotArtwork"));
+    auto* history = window.findChild<QTableWidget*>(QStringLiteral("liveHistory"));
+    auto* board = window.findChild<BoardWidget*>(QStringLiteral("gomokuBoard"));
+    QVERIFY(mascot && state && portrait && history && board);
+    const QRect companionBounds(mascot->mapTo(&window, QPoint()), mascot->size());
+    const QRect boardBounds(board->mapTo(&window, QPoint()), board->size());
+    QVERIFY(window.rect().contains(companionBounds));
+    QVERIFY(companionBounds.left() > boardBounds.right());
+    QVERIFY(portrait->height() >= 125);
+    QVERIFY(history->viewport()->height() >= 55);
+
+    const QString screenshotDir = qEnvironmentVariable("GOMOKU_SCREENSHOT_DIR");
+    const auto capture = [&screenshotDir](QWidget& subject, const char* name) {
+        if (screenshotDir.isEmpty()) {
+            return true;
+        }
+        QTest::qWait(285);
+        return QDir().mkpath(screenshotDir) &&
+            subject.grab().save(QDir(screenshotDir).filePath(QString::fromLatin1(name)));
+    };
+    const QString frameDir = qEnvironmentVariable("GOMOKU_MASCOT_FRAME_DIR");
+    const auto captureMotion = [&frameDir](QWidget& subject, const QString& name) {
+        if (frameDir.isEmpty()) {
+            return true;
+        }
+        const auto scene = QDir(frameDir).filePath(name);
+        if (!QDir().mkpath(scene)) {
+            return false;
+        }
+        for (int frame = 0; frame < 14; ++frame) {
+            const auto image = subject.grab().scaledToWidth(720, Qt::SmoothTransformation);
+            const auto filename = QStringLiteral("%1.png").arg(frame, 2, 10, QLatin1Char('0'));
+            if (!image.save(QDir(scene).filePath(filename))) {
+                return false;
+            }
+            QTest::qWait(70);
+        }
+        return true;
+    };
+
+    game::GameOptions options;
+    options.human = Player::WHITE;
+    auto* whiteSide = buttonWithText(window, QStringLiteral("○ 白棋后手"));
+    auto* blackSide = buttonWithText(window, QStringLiteral("● 黑棋先手"));
+    QVERIFY(whiteSide && blackSide);
+    QTest::mouseClick(whiteSide, Qt::LeftButton);
+    controller.startGame(options);
+    QTRY_COMPARE(state->text(), QStringLiteral("AI 思考中"));
+    const QRect gameGeometry = window.geometry();
+    QVERIFY(capture(window, "mascot-thinking.png"));
+    for (int index = 0; index < 4; ++index) {
+        QVERIFY(engine.reply({7, 5 + index}));
+        QVERIFY(controller.playHuman({9, 2 * index}));
+    }
+    QVERIFY(engine.reply({7, 9}));
+    QCOMPARE(state->text(), QStringLiteral("AI 获胜"));
+    QApplication::processEvents();
+    auto* finale = window.findChild<QDialog*>(QStringLiteral("mascotFinale"));
+    QVERIFY(finale && finale->isVisible() && finale->isFullScreen() && !finale->isModal());
+    const QRect portraitBounds(portrait->mapTo(mascot, QPoint()), portrait->size());
+    QVERIFY2(mascot->rect().adjusted(0, 0, 0, -4).contains(portraitBounds),
+             qPrintable(QStringLiteral("Portrait ends at %1, card ends at %2")
+                 .arg(portraitBounds.bottom()).arg(mascot->rect().bottom())));
+    QVERIFY(history->viewport()->height() >= 55);
+    QVERIFY(capture(window, "mascot-win.png"));
+    QVERIFY(capture(*finale, "mascot-fullscreen-win.png"));
+    QVERIFY(captureMotion(*finale, QStringLiteral("win")));
+    auto* skip = window.findChild<QPushButton*>(QStringLiteral("mascotSkip"));
+    QVERIFY(skip && skip->isVisible() && finale->isVisible());
+    QTest::keyClick(finale, Qt::Key_Escape);
+    QTRY_VERIFY(!finale->isVisible());
+    QVERIFY(!skip->isVisible());
+    QCOMPARE(state->text(), QStringLiteral("AI 获胜"));
+    QCOMPARE(window.geometry(), gameGeometry);
+    QCOMPARE(controller.state().history().size(), std::size_t{9});
+
+    options.human = Player::BLACK;
+    QTest::mouseClick(blackSide, Qt::LeftButton);
+    controller.startGame(options);
+    for (int index = 0; index < 4; ++index) {
+        QVERIFY(controller.playHuman({7, 5 + index}));
+        QVERIFY(engine.reply({9, 2 * index}));
+    }
+    QVERIFY(controller.playHuman({7, 9}));
+    QCOMPARE(state->text(), QStringLiteral("玩家获胜"));
+    QVERIFY(finale->isVisible() && finale->isFullScreen());
+    QVERIFY(capture(window, "mascot-lose.png"));
+    QVERIFY(capture(*finale, "mascot-fullscreen-lose.png"));
+    QVERIFY(captureMotion(*finale, QStringLiteral("lose")));
+    QTRY_VERIFY_WITH_TIMEOUT(!finale->isVisible(), 3500);
+    QCOMPARE(state->text(), QStringLiteral("玩家获胜"));
+    QCOMPARE(window.geometry(), gameGeometry);
+    QVERIFY(controller.undo());
+    QCOMPARE(state->text(), QStringLiteral("悔棋成功"));
+    QVERIFY(capture(window, "mascot-undo.png"));
+
+    auto* settings = buttonWithText(window, QStringLiteral("设置"));
+    QVERIFY(settings);
+    QTest::mouseClick(settings, Qt::LeftButton);
+    QVERIFY(!mascot->isVisible());
+    QVERIFY(capture(window, "mascot-settings.png"));
+    auto* enabled = window.findChild<QCheckBox*>(QStringLiteral("mascotEnabled"));
+    auto* animated = window.findChild<QCheckBox*>(QStringLiteral("mascotAnimated"));
+    auto* subtitles = window.findChild<QCheckBox*>(QStringLiteral("mascotSubtitles"));
+    auto* teasing = window.findChild<QCheckBox*>(QStringLiteral("mascotTeasing"));
+    auto* sound = window.findChild<QCheckBox*>(QStringLiteral("mascotSound"));
+    auto* volume = window.findChild<QSlider*>(QStringLiteral("mascotVolume"));
+    QVERIFY(enabled && animated && subtitles && teasing && sound && volume);
+    QTest::keyClick(enabled, Qt::Key_Space);
+    QTest::keyClick(animated, Qt::Key_Space);
+    QTest::keyClick(subtitles, Qt::Key_Space);
+    QTest::keyClick(teasing, Qt::Key_Space);
+    if (MascotPanel::supportsSound()) {
+        volume->setValue(13);
+        QTest::keyClick(sound, Qt::Key_Space);
+        QVERIFY(!volume->isEnabled());
+    }
+    const auto saved = game::SettingsService::load().mascot;
+    QVERIFY(!saved.enabled && !saved.animated && !saved.subtitles && saved.teasing);
+    if (MascotPanel::supportsSound()) {
+        QVERIFY(!saved.sound);
+        QCOMPARE(saved.volume, 13);
+    }
+    auto* gamePage = buttonWithText(window, QStringLiteral("对弈"));
+    QVERIFY(gamePage);
+    QTest::mouseClick(gamePage, Qt::LeftButton);
+    QVERIFY(!mascot->isVisible());
+    QVERIFY(board->isVisible());
+
+    QTest::mouseClick(settings, Qt::LeftButton);
+    QTest::keyClick(enabled, Qt::Key_Space);
+    QTest::mouseClick(gamePage, Qt::LeftButton);
+    controller.startGame(options);
+    QVERIFY(controller.resign());
+    QVERIFY(mascot->isVisible());
+    QCOMPARE(state->text(), QStringLiteral("AI 获胜"));
+    QVERIFY(!finale->isVisible());
+}
+
+void UiTest::comparesReplyLatencyWithMascot()
+{
+    const auto model = testModel();
+    if (GOMOKU_USE_MOCK || model.isEmpty()) {
+        QSKIP("The latency comparison uses the trained ONNX model.");
+    }
+
+    AIService engine;
+    game::GameController controller(&engine);
+    MainWindow window(&controller, engineMode());
+    window.show();
+    controller.initialize(model);
+    QTRY_VERIFY(controller.engineReady());
+    QVERIFY(controller.playHuman({7, 7}));
+    QTRY_COMPARE(controller.state().history().size(), std::size_t{2});
+
+    std::array<QList<qint64>, 2> inference;
+    std::array<QList<qint64>, 2> roundTrip;
+    QElapsedTimer timer;
+    int condition = 0;
+    connect(&controller, &game::GameController::stateChanged, &window, [&] {
+        if (timer.isValid() && controller.state().history().size() == 2 && controller.analysis()) {
+            roundTrip[condition].append(timer.nsecsElapsed());
+            inference[condition].append(controller.analysis()->elapsedMs);
+            timer.invalidate();
+        }
+    });
+    auto* settings = buttonWithText(window, QStringLiteral("设置"));
+    auto* gamePage = buttonWithText(window, QStringLiteral("对弈"));
+    auto* enabled = window.findChild<QCheckBox*>(QStringLiteral("mascotEnabled"));
+    QVERIFY(settings && gamePage && enabled);
+    for (int sample = 0; sample < 12; ++sample) {
+        condition = sample % 2;
+        QTest::mouseClick(settings, Qt::LeftButton);
+        enabled->setChecked(condition == 0);
+        QTest::mouseClick(gamePage, Qt::LeftButton);
+        controller.startGame();
+        timer.start();
+        QVERIFY(controller.playHuman({7, 7}));
+        QTRY_COMPARE(controller.state().history().size(), std::size_t{2});
+        QCOMPARE(controller.phase(), game::Phase::HumanTurn);
+    }
+    for (std::size_t index = 0; index < roundTrip.size(); ++index) {
+        auto& wall = roundTrip[index];
+        auto& engineMs = inference[index];
+        QCOMPARE(wall.size(), 6);
+        std::sort(wall.begin(), wall.end());
+        std::sort(engineMs.begin(), engineMs.end());
+        qInfo("Mascot %s: median end-to-end %.2f ms; median engine %.2f ms, 6 opening replies",
+              index == 0 ? "on" : "off",
+              static_cast<double>(wall[2] + wall[3]) / 2e6, static_cast<double>(engineMs[2] + engineMs[3]) / 2.0);
+    }
 }
 
 QTEST_MAIN(UiTest)

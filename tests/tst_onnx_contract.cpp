@@ -118,7 +118,7 @@ int main(int argc, char** argv)
     request.difficulty = Difficulty::HARD;
     for (int col = 0; col < 4; ++col) {
         request.board[5 * BOARD_SIZE + col] = 1;
-        request.board[11 * BOARD_SIZE + col] = 2;
+        request.board[11 * BOARD_SIZE + col + 1] = 2;
     }
     result = engine.think(request);
     legal(request, result);
@@ -127,12 +127,24 @@ int main(int argc, char** argv)
     for (int col = 0; col < 4; ++col) {
         request.board[5 * BOARD_SIZE + col] = 0;
     }
+    request.board[11 * BOARD_SIZE] = 1;
     result = engine.think(request);
     legal(request, result);
-    assert(result.best_move.row == 11 && result.best_move.col == 4);
+    assert(result.best_move.row == 11 && result.best_move.col == 5);
     assert(result.search_nodes == 1);
 
-    request.board[11 * BOARD_SIZE + 4] = 2;
+    request.board[11 * BOARD_SIZE] = 0;
+    for (auto difficulty : {Difficulty::EASY, Difficulty::MEDIUM, Difficulty::HARD}) {
+        request.difficulty = difficulty;
+        result = engine.think(request);
+        legal(request, result);
+        assert(result.win_rate == 0 && result.search_nodes == 0);
+        assert(result.top_moves.size() == 2);
+        assert(index({result.top_moves[0].row, result.top_moves[0].col}) == 11 * BOARD_SIZE);
+        assert(index({result.top_moves[1].row, result.top_moves[1].col}) == 11 * BOARD_SIZE + 5);
+    }
+
+    request.board[11 * BOARD_SIZE] = 2;
     assert(!engine.think(request).ok);
     request.board.fill(1);
     assert(!engine.think(request).ok);
