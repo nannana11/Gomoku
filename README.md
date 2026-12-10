@@ -2,7 +2,7 @@
 
 基于 C++17 和 Qt 6 Widgets 的离线五子棋。采用 15×15 无禁手规则，五连及以上获胜。支持三档难度、局面评估、落子提示、悔棋、认输和 JSON 棋谱复盘。
 
-![Qt 模拟版实际运行界面](docs/assets/desktop-mock.png)
+![Windows 正式版对弈界面，含棋盘伙伴、局面评估与 AI 推荐落点](docs/assets/desktop-onnx.png)
 
 ## 快速运行 Windows 正式版
 
