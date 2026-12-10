@@ -476,6 +476,33 @@ void UiTest::loadsMascotAssetsAndFallsBack()
     QVERIFY(!fallback.pick(Reaction::Undo, false));
     QVERIFY(fallback.pick(Reaction::Undo, true));
     QVERIFY(!fallback.pick(Reaction::Lose, false));
+
+    QTemporaryDir personalFiles;
+    QVERIFY(personalFiles.isValid());
+    QPixmap photo(16, 16);
+    photo.fill(Qt::magenta);
+    QVERIFY(photo.save(personalFiles.filePath(QStringLiteral("photo.png"))));
+    QFile localManifest(personalFiles.filePath(QStringLiteral("manifest.json")));
+    QVERIFY(localManifest.open(QIODevice::WriteOnly));
+    const QByteArray personalData = R"({"version":1,"clips":[
+      {"id":"local-photo","state":"win","role":"personal","source":"local test",
+       "personalOnly":true,"redistributable":false,"image":"photo.png"},
+      {"id":"packaged-photo","state":"lose","role":"regular","source":"test","license":"test",
+       "redistributable":true,"image":"photo.png"}
+    ]})";
+    QCOMPARE(localManifest.write(personalData), personalData.size());
+    localManifest.close();
+    mascot::Assets packaged(personalFiles.path(), 1);
+    QVERIFY(!packaged.pick(Reaction::Win, true));
+    QVERIFY(packaged.pick(Reaction::Lose, true));
+    builtIn.loadPersonal(personalFiles.path());
+    const auto personalWin = builtIn.pick(Reaction::WinStreak, false);
+    QVERIFY(personalWin);
+    QCOMPARE(personalWin->id, QStringLiteral("local-photo"));
+    QCOMPARE(personalWin->image, personalFiles.filePath(QStringLiteral("photo.png")));
+    const auto originalLoss = builtIn.pick(Reaction::Lose, false);
+    QVERIFY(originalLoss);
+    QCOMPARE(originalLoss->role, QStringLiteral("溪獭"));
 }
 
 void UiTest::presentsMascotThroughGameAndSettings()

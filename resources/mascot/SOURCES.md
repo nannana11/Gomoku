@@ -31,3 +31,7 @@
 - 现有状态槽位为 `idle`、`newGame`、`thinking`、`win`、`lose`、`draw`、`undo`、`hardLoss`、`winStreak`、`loseStreak`。`win` 以 AI 获胜为准，`lose` 以 AI 失败为准，和 AI 执子颜色无关。
 - 取得许可后，在本说明补充确切链接、权利人、许可范围、原版字幕及加工记录。把准许发行的媒体放入 `resources/mascot/`，在清单填入相对文件路径并将文件加入 `resources/gomoku.qrc`。`redistributable: true` 应有对应的分发许可，字幕应与已核实的原声对应。
 - 用于本地音效播放的文件采用 16 位 PCM WAV。缺少图像时使用程序绘制角色，缺少音轨时继续展示视觉反馈。素材路径由 Qt 资源系统离线读取。
+
+## 个人预览素材
+
+可在单独的本地预览程序旁放置 `mascot-local/manifest.json` 和对应媒体。个人条目使用同一字段格式，并标记 `"personalOnly": true`、`"redistributable": false`。个人目录提供有效媒体时，优先选用对应状态的本地素材。正式打包仍从仓库的 Qt 资源清单构建发布包。

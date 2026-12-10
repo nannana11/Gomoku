@@ -2,6 +2,8 @@
 
 #include "ui/MascotPortrait.h"
 
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -97,6 +99,7 @@ MascotPanel::MascotPanel(QWidget* parent)
 {
     setObjectName(QStringLiteral("mascotPanel"));
     setAccessibleName(QStringLiteral("角色互动"));
+    assets_.loadPersonal(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("mascot-local")));
 
     auto* portraitSlot = new QWidget;
     portraitSlot->setObjectName(QStringLiteral("mascotArtwork"));

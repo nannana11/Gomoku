@@ -23,6 +23,7 @@ struct Clip {
 class Assets {
 public:
     explicit Assets(const QString& directory, quint32 seed = QRandomGenerator::global()->generate());
+    void loadPersonal(const QString& directory);
     std::optional<Clip> pick(Reaction reaction, bool allowTeasing);
 
 private:
@@ -31,7 +32,12 @@ private:
         bool teasing;
     };
 
-    QHash<Reaction, QVector<Entry>> entries_;
+    using Entries = QHash<Reaction, QVector<Entry>>;
+    static Entries read(const QString& directory, bool personal);
+    std::optional<Clip> pickFrom(const Entries& entries, Reaction reaction, bool allowTeasing);
+
+    Entries entries_;
+    Entries personal_;
     QHash<Reaction, QString> lastUsed_;
     QRandomGenerator random_;
 };

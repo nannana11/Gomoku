@@ -38,16 +38,27 @@ QString localFile(const QDir& assets, const QString& relativePath)
 } // namespace
 
 Assets::Assets(const QString& directory, quint32 seed)
-    : random_(seed)
+    : entries_(read(directory, false)), random_(seed)
 {
+}
+
+void Assets::loadPersonal(const QString& directory)
+{
+    personal_ = read(directory, true);
+    lastUsed_.clear();
+}
+
+Assets::Entries Assets::read(const QString& directory, bool personal)
+{
+    Entries result;
     const QDir assets(directory);
     QFile manifest(assets.filePath(QStringLiteral("manifest.json")));
-    if (!manifest.open(QIODevice::ReadOnly)) {
-        return;
+    if (!manifest.open(QIODevice::ReadOnly) || manifest.size() > 1024 * 1024) {
+        return result;
     }
     const auto root = QJsonDocument::fromJson(manifest.readAll()).object();
     if (root.value(QStringLiteral("version")).toInt() != 1) {
-        return;
+        return result;
     }
     QSet<QString> usedIds;
     const auto entries = root.value(QStringLiteral("clips")).toArray();
@@ -56,10 +67,13 @@ Assets::Assets(const QString& directory, quint32 seed)
         const auto state = reactions().constFind(row.value(QStringLiteral("state")).toString());
         const auto id = row.value(QStringLiteral("id")).toString();
         const auto role = row.value(QStringLiteral("role")).toString();
+        const bool personalOnly = row.value(QStringLiteral("personalOnly")).toBool();
+        const bool redistributable = row.value(QStringLiteral("redistributable")).toBool();
+        const bool usableHere = personal ? personalOnly && !redistributable : redistributable && !personalOnly;
         if (state == reactions().cend() || id.isEmpty() || role.isEmpty() || usedIds.contains(id)
-            || !row.value(QStringLiteral("redistributable")).toBool()
+            || !usableHere
             || row.value(QStringLiteral("source")).toString().isEmpty()
-            || row.value(QStringLiteral("license")).toString().isEmpty()) {
+            || (!personal && row.value(QStringLiteral("license")).toString().isEmpty())) {
             continue;
         }
         const auto imagePath = row.value(QStringLiteral("image")).toString();
@@ -67,21 +81,40 @@ Assets::Assets(const QString& directory, quint32 seed)
         const auto image = localFile(assets, imagePath);
         const auto audio = localFile(assets, audioPath);
         const bool declaresMedia = !imagePath.isEmpty() || !audioPath.isEmpty();
-        if (declaresMedia && image.isEmpty() && audio.isEmpty()) {
+        if ((personal || declaresMedia) && image.isEmpty() && audio.isEmpty()) {
             continue;
         }
         const auto subtitle = image.isEmpty() && audio.isEmpty() ? QString{} : row.value(QStringLiteral("subtitle")).toString();
         const int duration = qBound(200, row.value(QStringLiteral("durationMs")).toInt(2800), 4000);
-        entries_[*state].append({{id, role, image, audio, subtitle, duration},
+        result[*state].append({{id, role, image, audio, subtitle, duration},
                                  row.value(QStringLiteral("teasing")).toBool()});
         usedIds.insert(id);
     }
+    return result;
 }
 
 std::optional<Clip> Assets::pick(Reaction reaction, bool allowTeasing)
 {
-    const auto matches = entries_.constFind(reaction);
-    if (matches == entries_.cend()) {
+    if (auto specific = pickFrom(personal_, reaction, allowTeasing)) {
+        return specific;
+    }
+    if (reaction == Reaction::WinStreak) {
+        if (auto win = pickFrom(personal_, Reaction::Win, allowTeasing)) {
+            return win;
+        }
+    }
+    if (reaction == Reaction::HardLoss || reaction == Reaction::LoseStreak) {
+        if (auto loss = pickFrom(personal_, Reaction::Lose, allowTeasing)) {
+            return loss;
+        }
+    }
+    return pickFrom(entries_, reaction, allowTeasing);
+}
+
+std::optional<Clip> Assets::pickFrom(const Entries& entries, Reaction reaction, bool allowTeasing)
+{
+    const auto matches = entries.constFind(reaction);
+    if (matches == entries.cend()) {
         return std::nullopt;
     }
     const auto previous = lastUsed_.value(reaction);
