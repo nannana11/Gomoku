@@ -11,6 +11,7 @@ class QLabel;
 class QMovie;
 class QPushButton;
 class QStackedLayout;
+class MascotFinale;
 class MascotPortrait;
 
 class MascotPanel final : public QFrame {
@@ -45,6 +46,7 @@ private:
     QByteArray pcm_;
     QTimer clipTimer_;
     QStackedLayout* artwork_ = nullptr;
+    MascotFinale* finale_ = nullptr;
     MascotPortrait* portrait_ = nullptr;
     QLabel* media_ = nullptr;
     QMovie* movie_ = nullptr;

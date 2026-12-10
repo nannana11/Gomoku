@@ -1,5 +1,6 @@
 #include "ui/MascotPanel.h"
 
+#include "ui/MascotFinale.h"
 #include "ui/MascotPortrait.h"
 
 #include <QCoreApplication>
@@ -28,6 +29,12 @@ namespace {
 
 using mascot::Reaction;
 const QSize portraitSize(204, 132);
+
+bool isDecisiveResult(Reaction reaction)
+{
+    return reaction == Reaction::Win || reaction == Reaction::Lose
+        || reaction == Reaction::WinStreak || reaction == Reaction::LoseStreak || reaction == Reaction::HardLoss;
+}
 
 QString originalRole(Reaction reaction)
 {
@@ -170,6 +177,9 @@ void MascotPanel::setPreferences(const game::MascotSettings& options)
         clip_ = assets_.pick(reaction_, options.teasing);
     }
     options_ = options;
+    if (finale_ && (!options_.animated || !options_.enabled)) {
+        finale_->hide();
+    }
     setVisible(options_.enabled);
     refreshPresentation();
 }
@@ -183,6 +193,16 @@ void MascotPanel::present(mascot::Reaction reaction, bool animate)
     stopSound();
     reaction_ = reaction;
     playing_ = animate;
+    const bool fullScreen = isVisible() && options_.enabled && options_.animated && playing_ && isDecisiveResult(reaction_);
+    if (fullScreen && newPresentation) {
+        if (!finale_) {
+            finale_ = new MascotFinale(this);
+            connect(finale_, &MascotFinale::skipRequested, this, &MascotPanel::skipRequested);
+        }
+        finale_->showReaction(reaction_, status(reaction_), clip_ ? clip_->image : QString{});
+    } else if (!fullScreen && finale_) {
+        finale_->hide();
+    }
     refreshPresentation();
     if (newPresentation && animate && isVisible()) {
         startSound();
@@ -191,6 +211,9 @@ void MascotPanel::present(mascot::Reaction reaction, bool animate)
 
 void MascotPanel::hideEvent(QHideEvent* event)
 {
+    if (finale_) {
+        finale_->hide();
+    }
     clipTimer_.stop();
     movie_->stop();
     portrait_->setReaction(reaction_, false);
@@ -218,7 +241,7 @@ void MascotPanel::refreshArtwork()
 {
     clipTimer_.stop();
     movie_->stop();
-    const bool motion = isVisible() && playing_ && options_.animated;
+    const bool motion = isVisible() && playing_ && options_.animated && (!finale_ || !finale_->isVisible());
     portrait_->setReaction(reaction_, false);
     if (clip_ && !clip_->image.isEmpty()) {
         QImageReader image(clip_->image);

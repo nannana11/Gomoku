@@ -528,16 +528,16 @@ void UiTest::presentsMascotThroughGameAndSettings()
     QVERIFY(history->viewport()->height() >= 55);
 
     const QString screenshotDir = qEnvironmentVariable("GOMOKU_SCREENSHOT_DIR");
-    const auto capture = [&window, &screenshotDir](const char* name) {
+    const auto capture = [&screenshotDir](QWidget& subject, const char* name) {
         if (screenshotDir.isEmpty()) {
             return true;
         }
         QTest::qWait(285);
         return QDir().mkpath(screenshotDir) &&
-            window.grab().save(QDir(screenshotDir).filePath(QString::fromLatin1(name)));
+            subject.grab().save(QDir(screenshotDir).filePath(QString::fromLatin1(name)));
     };
     const QString frameDir = qEnvironmentVariable("GOMOKU_MASCOT_FRAME_DIR");
-    const auto captureMotion = [&window, &frameDir](const QString& name) {
+    const auto captureMotion = [&frameDir](QWidget& subject, const QString& name) {
         if (frameDir.isEmpty()) {
             return true;
         }
@@ -546,7 +546,7 @@ void UiTest::presentsMascotThroughGameAndSettings()
             return false;
         }
         for (int frame = 0; frame < 14; ++frame) {
-            const auto image = window.grab().scaledToWidth(720, Qt::SmoothTransformation);
+            const auto image = subject.grab().scaledToWidth(720, Qt::SmoothTransformation);
             const auto filename = QStringLiteral("%1.png").arg(frame, 2, 10, QLatin1Char('0'));
             if (!image.save(QDir(scene).filePath(filename))) {
                 return false;
@@ -564,7 +564,8 @@ void UiTest::presentsMascotThroughGameAndSettings()
     QTest::mouseClick(whiteSide, Qt::LeftButton);
     controller.startGame(options);
     QTRY_COMPARE(state->text(), QStringLiteral("AI 思考中"));
-    QVERIFY(capture("mascot-thinking.png"));
+    const QRect gameGeometry = window.geometry();
+    QVERIFY(capture(window, "mascot-thinking.png"));
     for (int index = 0; index < 4; ++index) {
         QVERIFY(engine.reply({7, 5 + index}));
         QVERIFY(controller.playHuman({9, 2 * index}));
@@ -572,18 +573,24 @@ void UiTest::presentsMascotThroughGameAndSettings()
     QVERIFY(engine.reply({7, 9}));
     QCOMPARE(state->text(), QStringLiteral("AI 获胜"));
     QApplication::processEvents();
+    auto* finale = window.findChild<QDialog*>(QStringLiteral("mascotFinale"));
+    QVERIFY(finale && finale->isVisible() && finale->isFullScreen() && !finale->isModal());
     const QRect portraitBounds(portrait->mapTo(mascot, QPoint()), portrait->size());
     QVERIFY2(mascot->rect().adjusted(0, 0, 0, -4).contains(portraitBounds),
              qPrintable(QStringLiteral("Portrait ends at %1, card ends at %2")
                  .arg(portraitBounds.bottom()).arg(mascot->rect().bottom())));
     QVERIFY(history->viewport()->height() >= 55);
-    QVERIFY(capture("mascot-win.png"));
-    QVERIFY(captureMotion(QStringLiteral("win")));
+    QVERIFY(capture(window, "mascot-win.png"));
+    QVERIFY(capture(*finale, "mascot-fullscreen-win.png"));
+    QVERIFY(captureMotion(*finale, QStringLiteral("win")));
     auto* skip = window.findChild<QPushButton*>(QStringLiteral("mascotSkip"));
-    QVERIFY(skip && skip->isVisible());
-    QTest::mouseClick(skip, Qt::LeftButton);
+    QVERIFY(skip && skip->isVisible() && finale->isVisible());
+    QTest::keyClick(finale, Qt::Key_Escape);
+    QTRY_VERIFY(!finale->isVisible());
     QVERIFY(!skip->isVisible());
     QCOMPARE(state->text(), QStringLiteral("AI 获胜"));
+    QCOMPARE(window.geometry(), gameGeometry);
+    QCOMPARE(controller.state().history().size(), std::size_t{9});
 
     options.human = Player::BLACK;
     QTest::mouseClick(blackSide, Qt::LeftButton);
@@ -594,17 +601,22 @@ void UiTest::presentsMascotThroughGameAndSettings()
     }
     QVERIFY(controller.playHuman({7, 9}));
     QCOMPARE(state->text(), QStringLiteral("玩家获胜"));
-    QVERIFY(capture("mascot-lose.png"));
-    QVERIFY(captureMotion(QStringLiteral("lose")));
+    QVERIFY(finale->isVisible() && finale->isFullScreen());
+    QVERIFY(capture(window, "mascot-lose.png"));
+    QVERIFY(capture(*finale, "mascot-fullscreen-lose.png"));
+    QVERIFY(captureMotion(*finale, QStringLiteral("lose")));
+    QTRY_VERIFY_WITH_TIMEOUT(!finale->isVisible(), 3500);
+    QCOMPARE(state->text(), QStringLiteral("玩家获胜"));
+    QCOMPARE(window.geometry(), gameGeometry);
     QVERIFY(controller.undo());
     QCOMPARE(state->text(), QStringLiteral("悔棋成功"));
-    QVERIFY(capture("mascot-undo.png"));
+    QVERIFY(capture(window, "mascot-undo.png"));
 
     auto* settings = buttonWithText(window, QStringLiteral("设置"));
     QVERIFY(settings);
     QTest::mouseClick(settings, Qt::LeftButton);
     QVERIFY(!mascot->isVisible());
-    QVERIFY(capture("mascot-settings.png"));
+    QVERIFY(capture(window, "mascot-settings.png"));
     auto* enabled = window.findChild<QCheckBox*>(QStringLiteral("mascotEnabled"));
     auto* animated = window.findChild<QCheckBox*>(QStringLiteral("mascotAnimated"));
     auto* subtitles = window.findChild<QCheckBox*>(QStringLiteral("mascotSubtitles"));
@@ -632,6 +644,15 @@ void UiTest::presentsMascotThroughGameAndSettings()
     QTest::mouseClick(gamePage, Qt::LeftButton);
     QVERIFY(!mascot->isVisible());
     QVERIFY(board->isVisible());
+
+    QTest::mouseClick(settings, Qt::LeftButton);
+    QTest::keyClick(enabled, Qt::Key_Space);
+    QTest::mouseClick(gamePage, Qt::LeftButton);
+    controller.startGame(options);
+    QVERIFY(controller.resign());
+    QVERIFY(mascot->isVisible());
+    QCOMPARE(state->text(), QStringLiteral("AI 获胜"));
+    QVERIFY(!finale->isVisible());
 }
 
 void UiTest::comparesReplyLatencyWithMascot()

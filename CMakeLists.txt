@@ -194,6 +194,7 @@ add_library(gomoku_widgets STATIC
     src/ui/MainWindow.cpp
     src/ui/MascotReactions.cpp
     src/ui/MascotAssets.cpp
+    src/ui/MascotFinale.cpp
     src/ui/MascotPortrait.cpp
     src/ui/MascotPanel.cpp
 )
