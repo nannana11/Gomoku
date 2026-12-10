@@ -13,6 +13,7 @@
 #include <QMouseEvent>
 #include <QMovie>
 #include <QPainter>
+#include <QPixmap>
 #include <QPushButton>
 #include <QRadialGradient>
 #include <QScreen>
@@ -46,11 +47,43 @@ QPushButton#mascotFinaleSkip:hover, QPushButton#mascotFinaleSkip:focus {
 
 } // namespace
 
+class MascotFinale::Media final : public QWidget {
+public:
+    void setFrame(const QPixmap& frame)
+    {
+        frame_ = frame;
+        update();
+    }
+
+    void setArtworkSize(const QSize& size)
+    {
+        artworkSize_ = size;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        if (frame_.isNull() || artworkSize_.isEmpty()) {
+            return;
+        }
+        QRect target(QPoint(), artworkSize_);
+        target.moveCenter(rect().center());
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawPixmap(target, frame_);
+    }
+
+private:
+    QPixmap frame_;
+    QSize artworkSize_;
+};
+
 MascotFinale::MascotFinale(QWidget* parent)
     : QDialog(parent, Qt::Dialog | Qt::FramelessWindowHint),
       stage_(new QWidget(this)), artwork_(new QStackedLayout(stage_)),
       fallback_(new QWidget), portrait_(new MascotPortrait),
-      media_(new QLabel), movie_(new QMovie(this)),
+      media_(new Media), movie_(new QMovie(this)),
       title_(new QLabel(this)), skip_(new QPushButton(tr("跳过 (Esc)"), this))
 {
     setObjectName(QStringLiteral("mascotFinale"));
@@ -64,9 +97,12 @@ MascotFinale::MascotFinale(QWidget* parent)
     center->setContentsMargins(0, 0, 0, 0);
     center->addWidget(portrait_, 0, Qt::AlignCenter);
     media_->setObjectName(QStringLiteral("mascotFinaleMedia"));
-    media_->setAlignment(Qt::AlignCenter);
     media_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     movie_->setObjectName(QStringLiteral("mascotFinaleMovie"));
+    // Paint native frames into the backing store at the screen's actual pixel density.
+    connect(movie_, &QMovie::frameChanged, this, [this] {
+        media_->setFrame(movie_->currentPixmap());
+    });
     artwork_->addWidget(fallback_);
     artwork_->addWidget(media_);
 
@@ -116,8 +152,7 @@ void MascotFinale::showReaction(mascot::Reaction reaction, const QString& title,
 void MascotFinale::loadArtwork(const QString& imagePath)
 {
     movie_->stop();
-    media_->clear();
-    still_ = {};
+    media_->setFrame({});
     kind_ = Artwork::Portrait;
     nativeSize_ = QSize(100, 76);
 
@@ -130,7 +165,7 @@ void MascotFinale::loadArtwork(const QString& imagePath)
             movie_->setFileName(imagePath);
             fitArtwork();
             if (movie_->jumpToFrame(0)) {
-                media_->setMovie(movie_);
+                media_->setFrame(movie_->currentPixmap());
                 artwork_->setCurrentWidget(media_);
                 return;
             }
@@ -138,10 +173,11 @@ void MascotFinale::loadArtwork(const QString& imagePath)
             nativeSize_ = QSize(100, 76);
         }
         if (reader.canRead()) {
-            still_ = QPixmap::fromImage(reader.read());
-            if (!still_.isNull()) {
+            const auto still = QPixmap::fromImage(reader.read());
+            if (!still.isNull()) {
                 kind_ = Artwork::Still;
-                nativeSize_ = still_.size();
+                nativeSize_ = still.size();
+                media_->setFrame(still);
                 fitArtwork();
                 artwork_->setCurrentWidget(media_);
                 return;
@@ -170,10 +206,8 @@ void MascotFinale::fitArtwork()
         portrait_->setFixedSize(displayedSize_);
         break;
     case Artwork::Still:
-        media_->setPixmap(still_.scaled(displayedSize_, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        break;
     case Artwork::Animation:
-        movie_->setScaledSize(displayedSize_);
+        media_->setArtworkSize(displayedSize_);
         break;
     }
 }

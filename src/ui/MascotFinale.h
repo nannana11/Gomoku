@@ -3,7 +3,6 @@
 #include "ui/MascotReactions.h"
 
 #include <QDialog>
-#include <QPixmap>
 
 class QCloseEvent;
 class QHideEvent;
@@ -36,6 +35,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
+    class Media;
     void loadArtwork(const QString& imagePath);
     void fitArtwork();
     void dismiss();
@@ -45,12 +45,11 @@ private:
     mascot::Reaction reaction_ = mascot::Reaction::Idle;
     QSize nativeSize_;
     QSize displayedSize_;
-    QPixmap still_;
     QWidget* stage_;
     QStackedLayout* artwork_;
     QWidget* fallback_;
     MascotPortrait* portrait_;
-    QLabel* media_;
+    Media* media_;
     QMovie* movie_;
     QLabel* title_;
     QPushButton* skip_;
