@@ -4,6 +4,10 @@
 
 ![Qt 模拟版实际运行界面](docs/assets/desktop-mock.png)
 
+## 快速运行 Windows 正式版
+
+完整解压 `Gomoku-ONNX-Windows-x64.zip` 后运行 `gomoku.exe`。底栏显示「正式」，应用自动加载包内的训练权重。首次运行所需的 Visual C++ 运行库和对弈操作见 [使用说明](docs/使用说明.md)。从源码生成便携包见 [正式验收与打包](#正式验收与打包)。
+
 ## 快速运行 Windows 模拟版
 
 如果已经拿到 `Gomoku-Mock-Windows-x64.zip`，解压完整目录后运行 `gomoku.exe`。底栏显示「模拟」，电脑使用内置 Mock 引擎。可在「棋谱复盘」导入 [示例棋谱](examples/demo-game.json)。
@@ -21,7 +25,7 @@
 
 ## 当前验收状态
 
-本地 Release 回归中，Mock 构建通过 8 项测试，使用合成模型的 ONNX 构建通过 12 项测试。正式版本待训练权重及 PyTorch 对照数据交付后，执行数值一致性、100 局合法性、推理预算和 Windows 部署验证。[验收记录](docs/验收记录.md)
+真实模型的 Release 构建通过 7 项测试，100 局随机对弈与困难档三组时间预算抽测通过。与训练检查点的 PyTorch 数值对照仍待配套参考文件。详见 [验收记录](docs/验收记录.md)。
 
 ## 文件结构
 
@@ -29,13 +33,14 @@
 Gomoku/
 ├── src/                  Qt 界面、回合控制、规则、棋谱与 AI 适配
 ├── external/gomoku_ai/    C++ 接口、Mock 引擎和 ONNX 引擎
+├── ai_engine/            AI 团队交付的训练权重、独立引擎和模型说明
 ├── resources/             Qt 内嵌界面素材
 ├── docs/                  计划书、接口、验收记录和使用说明
 ├── design/                早期 HTML 交互原型
 ├── examples/              示例棋谱
 ├── tests/                 自动化测试与合成用例生成脚本
 ├── scripts/               Windows 构建与打包
-├── models/                正式模型与 PyTorch 对照数据的交接目录
+├── models/                本地替换模型和 PyTorch 对照数据的交接目录
 ├── build/                 本地构建、SDK、合成数据和历史产物
 │   ├── deps/              ONNX Runtime SDK 与原始下载包
 │   ├── fixtures/          已生成的合成模型和对照数据
@@ -44,7 +49,7 @@ Gomoku/
 └── dist/                  Windows 便携包、诊断包和实际 Qt 截图
 ```
 
-源码、文档、示例和生成脚本属于 Git 提交范围。本地构建目录、发布包、模型权重和对照数据通过 `.gitignore` 排除。`build/archive/` 中的旧 CMake 缓存保存了归档前的绝对路径。重新验证时配置新的 `build/mock` 或 `build/onnx`。
+源码、文档、示例、生成脚本及 `ai_engine/gomoku_model.onnx` 由 Git 跟踪。本地构建目录、发布包及 `models/` 中的替换模型和对照数据通过 `.gitignore` 排除。`build/archive/` 中的旧 CMake 缓存保存了归档前的绝对路径。重新验证时配置新的 `build/mock` 或 `build/onnx`。
 
 ## 构建与测试
 
@@ -60,7 +65,7 @@ ctest --test-dir build/mock --output-on-failure
 
 ## 正式模型接入
 
-把队友交付的 `gomoku_model.onnx` 和 `pytorch-reference.gmkref` 放在 [models/](models/README.md)，再执行下方的正式构建与验收命令。
+仓库已包含 AI 团队交付的 [训练权重](ai_engine/gomoku_model.onnx)。新配置的正式构建默认自动暂存这份权重，Qt 通过仓库内置的 ONNX 推理引擎加载。收到同一检查点导出的 `pytorch-reference.gmkref` 后，将它放到 [models/](models/README.md) 进行数值对照。
 
 内置 CPU 推理引擎按 [接口](docs/interface.md) 接收局面，并按 [模型协议](docs/protocal.md) 校验 `input`、`policy_logits`、`value` 的类型与维度。安装或解压同一平台的 CPU ONNX Runtime C/C++ SDK，SDK 根目录应包含 `include/` 与 `lib/`。Windows 的 Microsoft CPU 发行物还依赖对应的 [Visual C++ 运行库](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)。
 
@@ -69,36 +74,35 @@ cmake -S . -B build/onnx -G Ninja -DCMAKE_BUILD_TYPE=Release `
   -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 `
   -DGOMOKU_USE_MOCK=OFF `
   -DGOMOKU_ONNXRUNTIME_ROOT=C:/sdk/onnxruntime-cpu `
-  "-DGOMOKU_MODEL_FILE=$PWD/models/gomoku_model.onnx"
+  "-DGOMOKU_MODEL_FILE=$PWD/ai_engine/gomoku_model.onnx"
 cmake --build build/onnx --parallel
 ctest --test-dir build/onnx --output-on-failure
 ./build/onnx/gomoku_demo.exe ./build/onnx/models/gomoku_model.onnx
 ```
 
-`GOMOKU_MODEL_FILE` 可省略，应用默认从可执行文件旁的 `models/gomoku_model.onnx` 加载，也可用 `--model` 指定。CMake 会在构建及安装时同步指定权重和 ONNX Runtime DLL。如选择团队提供的兼容引擎，可传 `GOMOKU_ENGINE_SOURCES` 或 `GOMOKU_ENGINE_LIBRARIES`，按需再传 `GOMOKU_ENGINE_INCLUDE_DIRS` 和 `GOMOKU_ENGINE_RUNTIME_FILES`。该库需要匹配应用的编译器、架构与 C++ ABI。
+`GOMOKU_MODEL_FILE` 在新配置中可省略。复用旧构建目录时，显式传入模型路径可更新已有 CMake 缓存。应用默认从可执行文件旁的 `models/gomoku_model.onnx` 加载，也可用 `--model` 指定。CMake 会在构建及安装时同步指定权重和 ONNX Runtime DLL。接入其他兼容引擎时，可传 `GOMOKU_ENGINE_SOURCES` 或 `GOMOKU_ENGINE_LIBRARIES`，按需再传模型、头文件和运行库路径。所用库需要匹配应用的编译器、架构与 C++ ABI。
 
-简单与中等使用单次前向，困难使用 PUCT MCTS。开局采样只用于前四手，后续选最高分落点。正式权重交付后，按计划使用真实模型完成一致性、棋力和预算验收。
+简单与中等使用单次前向，困难使用 PUCT MCTS。开局采样只用于前四手，后续选最高分落点。
 
 ## 正式验收与打包
 
-拿到训练权重后，先在目标 CPU 的 Release 构建中执行数值对照和实战基准。参考文件由训练方用同一检查点的 PyTorch 前向输出生成，格式见 [模型对照数据](docs/模型对照数据.md)。
+在目标 CPU 的 Release 构建中执行实战基准。数值对照命令还需要训练方用同一检查点的 PyTorch 前向输出生成参考文件，格式见 [模型对照数据](docs/模型对照数据.md)。
 
 ```powershell
-./build/onnx/verify_onnx_outputs.exe models/gomoku_model.onnx models/pytorch-reference.gmkref
-./build/onnx/gomoku_acceptance.exe --model models/gomoku_model.onnx --games 100 --seed 124
+./build/onnx/gomoku_acceptance.exe --model ai_engine/gomoku_model.onnx --games 100 --seed 124
+./build/onnx/verify_onnx_outputs.exe ai_engine/gomoku_model.onnx models/pytorch-reference.gmkref
 ```
 
 数值工具分别检查两个输出的最大绝对误差是否严格小于 `1e-5`。实战工具让 AI 黑白各执 50 局，从实际棋局抽样验证困难档的 500、1000、1500 ms 预算，并报告墙钟耗时、引擎耗时及失败盘面。固定种子控制对手走法和抽样，模型的开局采样仍按协议执行。
 
-通过后可在当前工作区直接生成 Windows x64 正式包。脚本为 Qt 和 ONNX SDK 创建 ASCII 暂存路径，校对包内模型的 SHA-256，再从 ZIP 解压副本验证默认模型加载、电脑应手和 Qt 窗口绘制。
+以下命令生成 Windows x64 正式候选包，默认使用 `ai_engine/gomoku_model.onnx`。可用 `-ModelFile` 指定替换权重。脚本为 Qt 和 ONNX SDK 创建 ASCII 暂存路径，校对包内模型的 SHA-256，再从 ZIP 解压副本验证默认模型加载、电脑应手和 Qt 窗口绘制。
 
 ```powershell
 ./scripts/package-windows.ps1 `
   -QtRoot 'D:/Toolchains/Qt/6.8.3/mingw_64' `
   -MingwBin 'D:/Toolchains/Qt/Tools/mingw1310_64/bin' `
   -CMakeBin 'D:/Toolchains/GCC/mingw64/bin' `
-  -OnnxRuntimeRoot 'build/deps/ort-1.20.1' `
-  -ModelFile 'models/gomoku_model.onnx'
+  -OnnxRuntimeRoot 'build/deps/ort-1.20.1'
 ```
 
 正式包输出为 `dist/Gomoku-ONNX-Windows-x64.zip`。在目标 Windows 机器完整解压后，可运行 `gomoku.exe --smoke-test -platform windows` 复核部署。

@@ -13,6 +13,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+if ($OnnxRuntimeRoot -and !$ModelFile -and !$TestFixture) {
+    $ModelFile = Join-Path $repo 'ai_engine/gomoku_model.onnx'
+}
 $formal = $OnnxRuntimeRoot -or $ModelFile
 if ($formal -and !($OnnxRuntimeRoot -and $ModelFile)) {
     throw 'A formal package requires both -OnnxRuntimeRoot and -ModelFile.'

@@ -14,7 +14,12 @@ set(GOMOKU_ENGINE_LIBRARIES "" CACHE STRING "Semicolon-separated paths to formal
 set(GOMOKU_ENGINE_INCLUDE_DIRS "" CACHE STRING "Semicolon-separated formal engine include directories")
 set(GOMOKU_ENGINE_RUNTIME_FILES "" CACHE STRING "Semicolon-separated formal runtime files to stage")
 set(GOMOKU_ONNXRUNTIME_ROOT "" CACHE PATH "Root of a CPU ONNX Runtime C/C++ SDK")
-set(GOMOKU_MODEL_FILE "" CACHE FILEPATH "Optional ONNX model to stage next to the app")
+set(default_model "")
+if(NOT GOMOKU_ENGINE_SOURCES AND NOT GOMOKU_ENGINE_LIBRARIES AND NOT GOMOKU_DIAGNOSTIC_BUILD
+        AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ai_engine/gomoku_model.onnx")
+    set(default_model "${CMAKE_CURRENT_SOURCE_DIR}/ai_engine/gomoku_model.onnx")
+endif()
+set(GOMOKU_MODEL_FILE "${default_model}" CACHE FILEPATH "ONNX model to stage next to the app")
 set(GOMOKU_TEST_FIXTURE_DIR "" CACHE PATH "Optional directory from tests/fixtures/make_onnx_fixtures.py")
 
 include(CTest)

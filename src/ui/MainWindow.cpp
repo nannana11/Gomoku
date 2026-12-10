@@ -640,7 +640,8 @@ QWidget* MainWindow::buildAnalysis()
     auto* panel = new QWidget;
     auto* layout = column(panel, 0, 11);
     auto* evaluation = contents(card(layout, QStringLiteral("局面评估")));
-    evaluation->addWidget(label(QStringLiteral("AI 估计胜率"), QStringLiteral("subtle")));
+    evaluationCaption_ = label({}, QStringLiteral("subtle"));
+    evaluation->addWidget(evaluationCaption_);
     evaluation_ = label({}, QStringLiteral("evaluation"));
     evaluation->addWidget(evaluation_);
     winRate_ = new WinRateBar;
@@ -876,6 +877,9 @@ void MainWindow::refreshAnalysis()
 {
     const auto& analysis = controller_->analysis();
     const auto aiSide = game::RulesEngine::opponent(controller_->options().human);
+    const bool hasCurrentAnalysis = analysis && analysis->revision == controller_->revision();
+    evaluationCaption_->setText(analysis && analysis->blackWinRate && !hasCurrentAnalysis
+        ? QStringLiteral("电脑落子前估计") : QStringLiteral("AI 估计胜率"));
     if (analysis && analysis->blackWinRate) {
         const double black = *analysis->blackWinRate;
         const double ai = aiSide == Player::BLACK ? black : 1.0 - black;
@@ -891,7 +895,7 @@ void MainWindow::refreshAnalysis()
     }
     std::vector<gomoku::CandidateMove> candidates;
     QStringList suggestions;
-    if (analysis && analysis->revision == controller_->revision()) {
+    if (hasCurrentAnalysis) {
         candidates = analysis->candidates;
         for (const auto& move : candidates) {
             suggestions << QStringLiteral("%1.  %2    %3%").arg(suggestions.size() + 1)

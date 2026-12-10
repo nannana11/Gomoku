@@ -77,6 +77,7 @@ private:
     QPushButton* hint_ = nullptr;
     QPushButton* resign_ = nullptr;
     QPushButton* retry_ = nullptr;
+    QLabel* evaluationCaption_ = nullptr;
     QLabel* evaluation_ = nullptr;
     QLabel* evaluationScope_ = nullptr;
     WinRateBar* winRate_ = nullptr;
