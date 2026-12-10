@@ -14,6 +14,7 @@
 #include <QSettings>
 #include <QSlider>
 #include <QSpinBox>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
@@ -488,12 +489,16 @@ void UiTest::presentsMascotThroughGameAndSettings()
     controller.initialize(QStringLiteral("scenario"));
     auto* mascot = window.findChild<MascotPanel*>();
     auto* state = window.findChild<QLabel*>(QStringLiteral("mascotStatus"));
+    auto* portrait = window.findChild<QWidget*>(QStringLiteral("mascotArtwork"));
+    auto* history = window.findChild<QTableWidget*>(QStringLiteral("liveHistory"));
     auto* board = window.findChild<BoardWidget*>(QStringLiteral("gomokuBoard"));
-    QVERIFY(mascot && state && board);
+    QVERIFY(mascot && state && portrait && history && board);
     const QRect companionBounds(mascot->mapTo(&window, QPoint()), mascot->size());
     const QRect boardBounds(board->mapTo(&window, QPoint()), board->size());
     QVERIFY(window.rect().contains(companionBounds));
-    QVERIFY(!companionBounds.intersects(boardBounds));
+    QVERIFY(companionBounds.left() > boardBounds.right());
+    QVERIFY(portrait->height() >= 125);
+    QVERIFY(history->viewport()->height() >= 55);
 
     const QString screenshotDir = qEnvironmentVariable("GOMOKU_SCREENSHOT_DIR");
     const auto capture = [&window, &screenshotDir](const char* name) {
@@ -539,6 +544,12 @@ void UiTest::presentsMascotThroughGameAndSettings()
     }
     QVERIFY(engine.reply({7, 9}));
     QCOMPARE(state->text(), QStringLiteral("AI 获胜"));
+    QApplication::processEvents();
+    const QRect portraitBounds(portrait->mapTo(mascot, QPoint()), portrait->size());
+    QVERIFY2(mascot->rect().adjusted(0, 0, 0, -4).contains(portraitBounds),
+             qPrintable(QStringLiteral("Portrait ends at %1, card ends at %2")
+                 .arg(portraitBounds.bottom()).arg(mascot->rect().bottom())));
+    QVERIFY(history->viewport()->height() >= 55);
     QVERIFY(capture("mascot-win.png"));
     QVERIFY(captureMotion(QStringLiteral("win")));
     auto* skip = window.findChild<QPushButton*>(QStringLiteral("mascotSkip"));

@@ -58,7 +58,7 @@ QLabel#evaluation { color: #6345a5; font-size: 22px; font-weight: 700; }
 QLabel#turn { color: #5b3d91; font-weight: 700; }
 QLabel#engineStatus { color: #483963; font-weight: 650; }
 QLabel#player { color: #352849; background: #f5f0fb; border-radius: 7px; padding: 7px 9px; }
-QLabel#mascotStatus { color: #584771; font-weight: 700; }
+QLabel#mascotStatus { color: #584771; font-size: 16px; font-weight: 700; }
 QFrame#mascotPanel { background: rgba(253,249,244,238); border: 1px solid #e3d8ea; border-radius: 13px; }
 QFrame#card { background: rgba(255,253,255,231); border: 1px solid #e2d5ec; border-radius: 13px; }
 QFrame#statusBar { background: rgba(255,253,255,220); border: 1px solid #e3d8eb; border-radius: 10px; }
@@ -436,7 +436,7 @@ class CandidateMap final : public QWidget {
 public:
     CandidateMap()
     {
-        setFixedSize(87, 87);
+        setFixedSize(75, 75);
         setAccessibleName(QStringLiteral("候选落点在棋盘上的分布"));
     }
 
@@ -630,8 +630,6 @@ QWidget* MainWindow::buildGameControls()
     for (auto* action : {restart, undo_, hint_, resign_, retry_})
         actions->addWidget(action);
 
-    mascotPanel_ = new MascotPanel;
-    layout->addWidget(mascotPanel_);
     layout->addStretch();
     connect(restart, &QPushButton::clicked, this, &MainWindow::restartGame);
     connect(undo_, &QPushButton::clicked, this, [this] { controller_->undo(); });
@@ -651,7 +649,7 @@ QWidget* MainWindow::buildGameControls()
 QWidget* MainWindow::buildAnalysis()
 {
     auto* panel = new QWidget;
-    auto* layout = column(panel, 0, 11);
+    auto* layout = column(panel, 0, 9);
     auto* evaluation = contents(card(layout, QStringLiteral("局面评估")));
     evaluationCaption_ = label({}, QStringLiteral("subtle"));
     evaluation->addWidget(evaluationCaption_);
@@ -662,6 +660,9 @@ QWidget* MainWindow::buildAnalysis()
     evaluationScope_ = label({}, QStringLiteral("subtle"));
     evaluationScope_->setWordWrap(true);
     evaluation->addWidget(evaluationScope_);
+
+    mascotPanel_ = new MascotPanel;
+    layout->addWidget(mascotPanel_);
 
     auto* recommendations = contents(card(layout, QStringLiteral("AI 推荐落点")));
     auto* grid = row();
@@ -680,6 +681,7 @@ QWidget* MainWindow::buildAnalysis()
     historyPanel->addWidget(historyCount_);
     history_ = moveTable(2);
     history_->setObjectName(QStringLiteral("liveHistory"));
+    history_->setMinimumHeight(62);
     historyPanel->addWidget(history_, 1);
     layout->addStretch();
     return panel;

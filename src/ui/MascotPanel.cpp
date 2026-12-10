@@ -25,7 +25,7 @@
 namespace {
 
 using mascot::Reaction;
-const QSize portraitSize(68, 64);
+const QSize portraitSize(204, 132);
 
 QString originalRole(Reaction reaction)
 {
@@ -99,7 +99,8 @@ MascotPanel::MascotPanel(QWidget* parent)
     setAccessibleName(QStringLiteral("角色互动"));
 
     auto* portraitSlot = new QWidget;
-    portraitSlot->setFixedSize(portraitSize);
+    portraitSlot->setObjectName(QStringLiteral("mascotArtwork"));
+    portraitSlot->setFixedHeight(portraitSize.height());
     artwork_ = new QStackedLayout(portraitSlot);
     artwork_->setContentsMargins(0, 0, 0, 0);
     portrait_ = new MascotPortrait;
@@ -127,17 +128,18 @@ MascotPanel::MascotPanel(QWidget* parent)
         stopSound();
     });
 
-    auto* text = new QVBoxLayout;
-    text->setSpacing(3);
-    text->addWidget(stateLabel_);
-    text->addWidget(roleLabel_);
-    text->addWidget(subtitle_);
-    text->addWidget(skip_, 0, Qt::AlignLeft);
-    auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(9, 5, 9, 5);
-    layout->setSpacing(8);
+    auto* header = new QHBoxLayout;
+    header->setSpacing(8);
+    header->addWidget(stateLabel_);
+    header->addWidget(roleLabel_);
+    header->addStretch();
+    header->addWidget(skip_);
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(11, 7, 11, 5);
+    layout->setSpacing(2);
+    layout->addLayout(header);
     layout->addWidget(portraitSlot);
-    layout->addLayout(text, 1);
+    layout->addWidget(subtitle_);
     clip_ = assets_.pick(reaction_, options_.teasing);
     refreshPresentation();
 }
