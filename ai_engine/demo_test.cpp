@@ -60,8 +60,22 @@ int main() {
     auto block_resp = ai.think(block_req);
     assert(block_resp.ok);
     assert(block_resp.best_move.row == 7 && block_resp.best_move.col == 9);
-    std::cout << "[Tactical Block] move=(" << block_resp.best_move.row
+    std::cout << "[Tactical Block 4] move=(" << block_resp.best_move.row
               << ", " << block_resp.best_move.col << ")\n";
+
+    // 4. 战术兜底测试：黑棋中心活三 (_XXX_)，白棋必须立即堵住一端
+    gomoku::AIRequest live3_req;
+    live3_req.current_player = gomoku::Player::WHITE;
+    live3_req.difficulty = gomoku::Difficulty::HARD;
+    live3_req.board[7 * gomoku::BOARD_SIZE + 6] = 1;
+    live3_req.board[7 * gomoku::BOARD_SIZE + 7] = 1;
+    live3_req.board[7 * gomoku::BOARD_SIZE + 8] = 1;
+    auto live3_resp = ai.think(live3_req);
+    assert(live3_resp.ok);
+    assert(live3_resp.best_move.row == 7 &&
+           (live3_resp.best_move.col == 5 || live3_resp.best_move.col == 9));
+    std::cout << "[Tactical Block Live-3] move=(" << live3_resp.best_move.row
+              << ", " << live3_resp.best_move.col << ")\n";
 
     std::cout << "All 3 difficulty levels and tactical tests passed!\n";
     return 0;
