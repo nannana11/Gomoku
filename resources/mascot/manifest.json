@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "clips": [
+    {"id":"idle-hare","state":"idle","role":"纸兔","image":"","subtitle":"","audio":"","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"new-game","state":"newGame","role":"纸兔","image":"","subtitle":"","audio":"","durationMs":1200,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"thinking-hare","state":"thinking","role":"纸兔","image":"","subtitle":"","audio":"","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"laugh-rise","state":"win","role":"纸兔","image":"","subtitle":"","audio":"audio/laugh-rise.wav","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"laugh-skip","state":"win","role":"纸兔","image":"","subtitle":"","audio":"audio/laugh-skip.wav","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"laugh-fanfare","state":"win","role":"纸兔","image":"","subtitle":"","audio":"audio/laugh-fanfare.wav","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"tear-fall","state":"lose","role":"溪獭","image":"","subtitle":"","audio":"audio/tear-fall.wav","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"tear-drip","state":"lose","role":"溪獭","image":"","subtitle":"","audio":"audio/tear-drip.wav","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"tear-sigh","state":"lose","role":"溪獭","image":"","subtitle":"","audio":"audio/tear-sigh.wav","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"draw-pair","state":"draw","role":"溪獭","image":"","subtitle":"","audio":"audio/draw-pair.wav","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"undo-tap","state":"undo","role":"纸兔","image":"","subtitle":"","audio":"audio/undo-tap.wav","durationMs":1450,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"hard-loss","state":"hardLoss","role":"溪獭","image":"","subtitle":"","audio":"audio/tear-drip.wav","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"ai-streak","state":"winStreak","role":"纸兔","image":"","subtitle":"","audio":"audio/laugh-fanfare.wav","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true},
+    {"id":"human-streak","state":"loseStreak","role":"溪獭","image":"","subtitle":"","audio":"audio/tear-sigh.wav","durationMs":2800,"source":"gomoku-original","license":"随本项目分发","redistributable":true}
+  ]
+}

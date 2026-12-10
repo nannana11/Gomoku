@@ -3,4 +3,15 @@
         <file>scenery-nav.png</file>
         <file>scenery-paper.png</file>
     </qresource>
+    <qresource prefix="/gomoku">
+        <file>mascot/manifest.json</file>
+        <file>mascot/audio/laugh-rise.wav</file>
+        <file>mascot/audio/laugh-skip.wav</file>
+        <file>mascot/audio/laugh-fanfare.wav</file>
+        <file>mascot/audio/tear-fall.wav</file>
+        <file>mascot/audio/tear-drip.wav</file>
+        <file>mascot/audio/tear-sigh.wav</file>
+        <file>mascot/audio/undo-tap.wav</file>
+        <file>mascot/audio/draw-pair.wav</file>
+    </qresource>
 </RCC>

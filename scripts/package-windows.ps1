@@ -210,6 +210,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'examples') -Destination $package -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'docs/使用说明.md'), (Join-Path $repo 'docs/资源与依赖.md') -Destination $package
     $notices = New-Item -ItemType Directory -Path (Join-Path $package 'notices')
+    $mascotNotices = New-Item -ItemType Directory -Path (Join-Path $notices.FullName 'mascot')
+    Copy-Item -LiteralPath (Join-Path $repo 'resources/mascot/SOURCES.md'),
+        (Join-Path $repo 'resources/mascot/manifest.json') -Destination $mascotNotices.FullName
     $qtNotice = Join-Path $qt 'sbom'
     if (Test-Path -LiteralPath $qtNotice -PathType Container) {
         Get-ChildItem -LiteralPath $qtNotice -File -Filter 'qt*.spdx.json' |

@@ -49,6 +49,7 @@ public:
     bool canHint() const;
     bool canResign() const;
     bool canRetry() const;
+    quint64 gameId() const { return gameId_; }
     quint64 revision() const { return revision_; }
 
 signals:

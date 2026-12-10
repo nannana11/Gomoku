@@ -10,6 +10,7 @@
 
 class BoardWidget;
 class CandidateMap;
+class MascotPanel;
 class QButtonGroup;
 class QCheckBox;
 class QComboBox;
@@ -24,6 +25,10 @@ class WinRateBar;
 
 namespace game {
 class GameController;
+}
+
+namespace mascot {
+class Reactions;
 }
 
 class MainWindow final : public QMainWindow {
@@ -52,6 +57,7 @@ private:
     void saveReplay();
     void useLiveRecord();
     void saveSettings();
+    void applyMascotSettings();
     game::GameOptions nextOptions() const;
 
     game::GameController* controller_;
@@ -62,6 +68,8 @@ private:
     QWidget* navigation_ = nullptr;
     QWidget* controls_ = nullptr;
     QWidget* analysisPanel_ = nullptr;
+    MascotPanel* mascotPanel_ = nullptr;
+    mascot::Reactions* mascotReactions_ = nullptr;
     std::array<QPushButton*, 4> navButtons_{};
 
     BoardWidget* board_ = nullptr;
@@ -99,4 +107,11 @@ private:
     QComboBox* defaultBudget_ = nullptr;
     QCheckBox* showCandidates_ = nullptr;
     QLabel* settingsMessage_ = nullptr;
+    QCheckBox* mascotEnabled_ = nullptr;
+    QCheckBox* mascotAnimated_ = nullptr;
+    QCheckBox* mascotSubtitles_ = nullptr;
+    QCheckBox* mascotSound_ = nullptr;
+    QCheckBox* mascotTeasing_ = nullptr;
+    QSlider* mascotVolume_ = nullptr;
+    QLabel* mascotSettingsMessage_ = nullptr;
 };

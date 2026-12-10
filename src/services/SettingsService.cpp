@@ -44,6 +44,12 @@ AppSettings SettingsService::load()
         1, std::numeric_limits<int>::max(), result.defaults.budgetMs);
     result.defaults.showCandidates = boolSetting(settings, QStringLiteral("game/showCandidates"), result.defaults.showCandidates);
     result.soundEnabled = boolSetting(settings, QStringLiteral("game/soundEnabled"), result.soundEnabled);
+    result.mascot.enabled = boolSetting(settings, QStringLiteral("mascot/enabled"), result.mascot.enabled);
+    result.mascot.animated = boolSetting(settings, QStringLiteral("mascot/animated"), result.mascot.animated);
+    result.mascot.subtitles = boolSetting(settings, QStringLiteral("mascot/subtitles"), result.mascot.subtitles);
+    result.mascot.sound = boolSetting(settings, QStringLiteral("mascot/sound"), result.mascot.sound);
+    result.mascot.teasing = boolSetting(settings, QStringLiteral("mascot/teasing"), result.mascot.teasing);
+    result.mascot.volume = intSetting(settings, QStringLiteral("mascot/volume"), 0, 100, result.mascot.volume);
     return result;
 }
 
@@ -55,6 +61,12 @@ bool SettingsService::save(const AppSettings& app)
     settings.setValue(QStringLiteral("game/budgetMs"), app.defaults.budgetMs);
     settings.setValue(QStringLiteral("game/showCandidates"), app.defaults.showCandidates);
     settings.setValue(QStringLiteral("game/soundEnabled"), app.soundEnabled);
+    settings.setValue(QStringLiteral("mascot/enabled"), app.mascot.enabled);
+    settings.setValue(QStringLiteral("mascot/animated"), app.mascot.animated);
+    settings.setValue(QStringLiteral("mascot/subtitles"), app.mascot.subtitles);
+    settings.setValue(QStringLiteral("mascot/sound"), app.mascot.sound);
+    settings.setValue(QStringLiteral("mascot/teasing"), app.mascot.teasing);
+    settings.setValue(QStringLiteral("mascot/volume"), app.mascot.volume);
     settings.sync();
     return settings.status() == QSettings::NoError;
 }
