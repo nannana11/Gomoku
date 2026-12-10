@@ -7,7 +7,6 @@
 #include <numeric>
 #include <random>
 #include <string>
-#include <unordered_map>
 
 #ifdef USE_ONNXRUNTIME
 #include <onnxruntime_cxx_api.h>
@@ -18,6 +17,7 @@ namespace gomoku {
 namespace {
 
 constexpr int DIRS[4][2] = {{0, 1}, {1, 0}, {1, 1}, {1, -1}};
+constexpr double INF_SCORE = 1e9;
 
 inline bool in_bounds(int r, int c) {
     return r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE;
@@ -27,19 +27,16 @@ inline int idx(int r, int c) {
     return r * BOARD_SIZE + c;
 }
 
-// 检查在 (r, c) 放置 color 后是否形成 >= 5 连
 bool check_win_at(const std::array<int, BOARD_CELLS>& board, int r, int c, int color) {
     for (const auto& d : DIRS) {
         int count = 1;
         for (int s = 1; s < 5; ++s) {
-            int nr = r + d[0] * s;
-            int nc = c + d[1] * s;
+            int nr = r + d[0] * s, nc = c + d[1] * s;
             if (!in_bounds(nr, nc) || board[idx(nr, nc)] != color) break;
             ++count;
         }
         for (int s = 1; s < 5; ++s) {
-            int nr = r - d[0] * s;
-            int nc = c - d[1] * s;
+            int nr = r - d[0] * s, nc = c - d[1] * s;
             if (!in_bounds(nr, nc) || board[idx(nr, nc)] != color) break;
             ++count;
         }
@@ -53,9 +50,11 @@ struct ThreatInfo {
     int live4 = 0;
     int sleep4 = 0;
     int live3 = 0;
+    int sleep3 = 0;
+    int live2 = 0;
 };
 
-// 分析在空位 (r, c) 落子 color 后形成的棋型威胁（活四、冲四、活三、双三/四三）
+// 分析在空位 (r, c) 落子 color 后形成的棋型
 ThreatInfo analyze_threat(const std::array<int, BOARD_CELLS>& board, int r, int c, int color) {
     ThreatInfo info;
     for (const auto& d : DIRS) {
@@ -65,10 +64,9 @@ ThreatInfo analyze_threat(const std::array<int, BOARD_CELLS>& board, int r, int 
             if (k == 0) {
                 line[k + 4] = 'X';
             } else {
-                int nr = r + d[0] * k;
-                int nc = c + d[1] * k;
+                int nr = r + d[0] * k, nc = c + d[1] * k;
                 if (!in_bounds(nr, nc)) {
-                    line[k + 4] = 'O'; // 边界视为阻挡
+                    line[k + 4] = 'O';
                 } else {
                     int v = board[idx(nr, nc)];
                     line[k + 4] = (v == color) ? 'X' : (v == 0 ? '.' : 'O');
@@ -84,23 +82,31 @@ ThreatInfo analyze_threat(const std::array<int, BOARD_CELLS>& board, int r, int 
             info.live4 += 1;
             continue;
         }
-        // 冲四（包括连四一头堵、跳四）
         if (s.find("XXXX.") != std::string::npos || s.find(".XXXX") != std::string::npos ||
             s.find("XXX.X") != std::string::npos || s.find("X.XXX") != std::string::npos ||
             s.find("XX.XX") != std::string::npos) {
             info.sleep4 += 1;
+            continue;
         }
-        // 活三（连三或跳三，且再走一步能成活四）
         if (s.find("..XXX.") != std::string::npos || s.find(".XXX..") != std::string::npos ||
             s.find(".XX.X.") != std::string::npos || s.find(".X.XX.") != std::string::npos) {
             info.live3 += 1;
+            continue;
+        }
+        if (s.find("XXX..") != std::string::npos || s.find("..XXX") != std::string::npos ||
+            s.find(".XXX.O") != std::string::npos || s.find("O.XXX.") != std::string::npos ||
+            s.find("XX.X.") != std::string::npos || s.find(".X.XX") != std::string::npos) {
+            info.sleep3 += 1;
+            continue;
+        }
+        if (s.find("..XX..") != std::string::npos || s.find(".X.X.") != std::string::npos) {
+            info.live2 += 1;
         }
     }
     return info;
 }
 
-// 获取距离已有棋子切比雪夫距离 <= dist 的空位（空盘返回天元）
-[[maybe_unused]] std::vector<int> get_candidate_moves(const std::array<int, BOARD_CELLS>& board, int dist = 2) {
+std::vector<int> get_candidate_moves(const std::array<int, BOARD_CELLS>& board, int dist = 2) {
     std::array<bool, BOARD_CELLS> mask{};
     bool has_stone = false;
     for (int r = 0; r < BOARD_SIZE; ++r) {
@@ -117,9 +123,7 @@ ThreatInfo analyze_threat(const std::array<int, BOARD_CELLS>& board, int r, int 
             }
         }
     }
-    if (!has_stone) {
-        return {idx(7, 7)};
-    }
+    if (!has_stone) return {idx(7, 7)};
     std::vector<int> cands;
     cands.reserve(64);
     for (int i = 0; i < BOARD_CELLS; ++i) {
@@ -128,52 +132,139 @@ ThreatInfo analyze_threat(const std::array<int, BOARD_CELLS>& board, int r, int 
     return cands;
 }
 
-// 启发式局部棋型打分（用作无 ONNX Runtime 时的基线兜底）
-double evaluate_point(const std::array<int, BOARD_CELLS>& board, int r, int c, int color) {
+double score_move_tactical(const std::array<int, BOARD_CELLS>& board, int r, int c, int color) {
     ThreatInfo t = analyze_threat(board, r, c, color);
-    if (t.five) return 100000.0;
-    double score = 0.0;
-    score += t.live4 * 20000.0;
-    score += t.sleep4 * 3000.0;
-    score += t.live3 * 2200.0;
-    if (t.live3 >= 2) score += 8000.0;              // 双活三
-    if (t.sleep4 >= 1 && t.live3 >= 1) score += 12000.0; // 四三杀
-
-    for (const auto& d : DIRS) {
-        int count = 1, open_ends = 0;
-        for (int s = 1; s < 5; ++s) {
-            int nr = r + d[0] * s, nc = c + d[1] * s;
-            if (!in_bounds(nr, nc)) break;
-            int v = board[idx(nr, nc)];
-            if (v == color) ++count;
-            else { if (v == 0) ++open_ends; break; }
-        }
-        for (int s = 1; s < 5; ++s) {
-            int nr = r - d[0] * s, nc = c - d[1] * s;
-            if (!in_bounds(nr, nc)) break;
-            int v = board[idx(nr, nc)];
-            if (v == color) ++count;
-            else { if (v == 0) ++open_ends; break; }
-        }
-        if (count == 2 && open_ends == 2) score += 150.0;
-        else if (count == 2 && open_ends == 1) score += 25.0;
-        else if (count == 1 && open_ends == 2) score += 6.0;
-    }
+    if (t.five) return 1000000.0;
+    double s = 0.0;
+    s += t.live4 * 80000.0;
+    s += t.sleep4 * 8000.0;
+    s += t.live3 * 6500.0;
+    s += t.sleep3 * 600.0;
+    s += t.live2 * 350.0;
+    if (t.live3 >= 2) s += 35000.0;
+    if (t.sleep4 >= 1 && t.live3 >= 1) s += 60000.0;
+    if (t.sleep4 >= 2) s += 60000.0;
     double dist_center = std::abs(r - 7) + std::abs(c - 7);
-    score += std::max(0.0, 14.0 - dist_center) * 1.5;
-    return score;
+    s += std::max(0.0, 14.0 - dist_center) * 5.0;
+    return s;
 }
 
-#ifdef USE_ONNXRUNTIME
-struct MCTSNode {
-    double prior = 0.0;
-    int visits = 0;
-    double value_sum = 0.0;
-    std::unordered_map<int, std::unique_ptr<MCTSNode>> children;
+// 静态全盘评估（从 root_me 视角）：基于双方在所有候选空位及连子上的攻防潜力
+double evaluate_board(const std::array<int, BOARD_CELLS>& board, int root_me, int next_player) {
+    int opp = (root_me == 1) ? 2 : 1;
+    auto cands = get_candidate_moves(board, 2);
+    double my_best = 0.0, my_sum = 0.0;
+    double opp_best = 0.0, opp_sum = 0.0;
 
-    double q() const { return visits > 0 ? value_sum / visits : 0.0; }
+    for (int cell : cands) {
+        int r = cell / BOARD_SIZE, c = cell % BOARD_SIZE;
+        double ms = score_move_tactical(board, r, c, root_me);
+        double os = score_move_tactical(board, r, c, opp);
+        my_best = std::max(my_best, ms);
+        opp_best = std::max(opp_best, os);
+        my_sum += ms * 0.15;
+        opp_sum += os * 0.15;
+    }
+    // 先手行棋权加成
+    double my_turn_bonus = (next_player == root_me) ? 1.15 : 0.90;
+    double opp_turn_bonus = (next_player == opp) ? 1.20 : 0.90;
+    return (my_best * my_turn_bonus + my_sum) - (opp_best * opp_turn_bonus + opp_sum);
+}
+
+std::vector<int> order_candidates(
+    const std::array<int, BOARD_CELLS>& board, int player,
+    const std::array<double, BOARD_CELLS>* net_probs, int dist, size_t limit) {
+    int opp = (player == 1) ? 2 : 1;
+    auto cands = get_candidate_moves(board, dist);
+    struct Item { double sc; int mv; };
+    std::vector<Item> items;
+    items.reserve(cands.size());
+    for (int mv : cands) {
+        int r = mv / BOARD_SIZE, c = mv % BOARD_SIZE;
+        double ms = score_move_tactical(board, r, c, player);
+        double os = score_move_tactical(board, r, c, opp);
+        double np = net_probs ? ((*net_probs)[mv] * 400.0) : 0.0;
+        items.push_back({ms * 1.1 + os * 1.0 + np, mv});
+    }
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.sc > b.sc; });
+    if (items.size() > limit) items.resize(limit);
+    std::vector<int> out;
+    out.reserve(items.size());
+    for (const auto& it : items) out.push_back(it.mv);
+    return out;
+}
+
+struct SearchContext {
+    int root_me = 1;
+    const std::array<double, BOARD_CELLS>* net_probs = nullptr;
+    std::chrono::steady_clock::time_point deadline;
+    bool timed_out = false;
+    int nodes = 0;
 };
-#endif
+
+double alphabeta(std::array<int, BOARD_CELLS>& board, int depth, double alpha, double beta,
+                 int player, SearchContext& ctx, int& best_move_out) {
+    ++ctx.nodes;
+    if ((ctx.nodes & 63) == 0 && std::chrono::steady_clock::now() >= ctx.deadline) {
+        ctx.timed_out = true;
+        return 0.0;
+    }
+
+    size_t width = (depth >= 4) ? 10 : (depth >= 2 ? 9 : 8);
+    auto cands = order_candidates(board, player, (depth >= 3) ? ctx.net_probs : nullptr, 2, width);
+    if (cands.empty()) return 0.0;
+
+    int opp = (player == 1) ? 2 : 1;
+
+    // 立即成五剪枝
+    for (int mv : cands) {
+        int r = mv / BOARD_SIZE, c = mv % BOARD_SIZE;
+        if (check_win_at(board, r, c, player)) {
+            best_move_out = mv;
+            return (player == ctx.root_me) ? (1e7 + depth * 1000.0) : -(1e7 + depth * 1000.0);
+        }
+    }
+
+    if (depth <= 0) {
+        best_move_out = cands[0];
+        return evaluate_board(board, ctx.root_me, player);
+    }
+
+    best_move_out = cands[0];
+    if (player == ctx.root_me) {
+        double val = -INF_SCORE;
+        for (int mv : cands) {
+            board[mv] = player;
+            int dummy = -1;
+            double child_v = alphabeta(board, depth - 1, alpha, beta, opp, ctx, dummy);
+            board[mv] = 0;
+            if (ctx.timed_out) return val;
+            if (child_v > val) {
+                val = child_v;
+                best_move_out = mv;
+            }
+            alpha = std::max(alpha, val);
+            if (alpha >= beta) break;
+        }
+        return val;
+    } else {
+        double val = INF_SCORE;
+        for (int mv : cands) {
+            board[mv] = player;
+            int dummy = -1;
+            double child_v = alphabeta(board, depth - 1, alpha, beta, opp, ctx, dummy);
+            board[mv] = 0;
+            if (ctx.timed_out) return val;
+            if (child_v < val) {
+                val = child_v;
+                best_move_out = mv;
+            }
+            beta = std::min(beta, val);
+            if (alpha >= beta) break;
+        }
+        return val;
+    }
+}
 
 } // namespace
 
@@ -293,7 +384,7 @@ AIResponse GomokuAI::think(const AIRequest& req) const {
         return resp;
     }
 
-    // 0. 第一手黑棋固定天元 (7, 7)，避免开局散落边角
+    // 0. 第一手黑棋固定天元 (7, 7)
     if (stone_count == 0) {
         resp.ok = true;
         resp.best_move = {7, 7};
@@ -304,231 +395,144 @@ AIResponse GomokuAI::think(const AIRequest& req) const {
         return resp;
     }
 
-    // 1. 强化战术兜底：
-    //    P1: 己方一步成五
-    //    P2: 对方一步成五必堵
-    //    P3: (MEDIUM/HARD) 己方活四 / 双四 / 四三必胜
-    //    P4: (MEDIUM/HARD) 对方活四 / 双四 / 四三 / 双活三必堵（防止玩家中间连三直接赢）
-    auto return_tactical = [&](int r, int c, double wr) {
+    auto return_tactical = [&](int r, int c, double wr, int nodes) {
         resp.ok = true;
         resp.best_move = {r, c};
         resp.win_rate = wr;
         if (req.top_k > 0) resp.top_moves.push_back({r, c, 1.0});
-        resp.search_nodes = static_cast<int>(empty_cells.size());
+        resp.search_nodes = nodes;
         resp.elapsed_ms = static_cast<int>(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - t0).count());
         return resp;
     };
 
-    int opp_five = -1;
-    int my_force_win = -1;
-    int opp_live4_or_kill = -1;
-    int opp_double3 = -1;
-
+    // 1. 即时战术兜底：成五 > 堵五 > 活四/双四/四三必胜 > 堵活四/双四/四三/双活三
+    int opp_five = -1, my_force = -1, opp_kill = -1, opp_d3 = -1;
     for (int cell : empty_cells) {
         int r = cell / BOARD_SIZE, c = cell % BOARD_SIZE;
         ThreatInfo mt = analyze_threat(req.board, r, c, me);
-        if (mt.five) return return_tactical(r, c, 0.99);
-        if (my_force_win == -1 && (mt.live4 > 0 || mt.sleep4 >= 2 || (mt.sleep4 >= 1 && mt.live3 >= 1))) {
-            my_force_win = cell;
+        if (mt.five) return return_tactical(r, c, 0.99, static_cast<int>(empty_cells.size()));
+        if (my_force == -1 && (mt.live4 > 0 || mt.sleep4 >= 2 || (mt.sleep4 >= 1 && mt.live3 >= 1))) {
+            my_force = cell;
         }
         ThreatInfo ot = analyze_threat(req.board, r, c, opp);
         if (opp_five == -1 && ot.five) opp_five = cell;
-        if (opp_live4_or_kill == -1 && (ot.live4 > 0 || ot.sleep4 >= 2 || (ot.sleep4 >= 1 && ot.live3 >= 1))) {
-            opp_live4_or_kill = cell;
+        if (opp_kill == -1 && (ot.live4 > 0 || ot.sleep4 >= 2 || (ot.sleep4 >= 1 && ot.live3 >= 1))) {
+            opp_kill = cell;
         }
-        if (opp_double3 == -1 && ot.live3 >= 2) {
-            opp_double3 = cell;
-        }
+        if (opp_d3 == -1 && ot.live3 >= 2) opp_d3 = cell;
     }
 
     if (req.difficulty != Difficulty::EASY) {
-        if (opp_five != -1) return return_tactical(opp_five / BOARD_SIZE, opp_five % BOARD_SIZE, 0.45);
-        if (my_force_win != -1) return return_tactical(my_force_win / BOARD_SIZE, my_force_win % BOARD_SIZE, 0.95);
-        if (opp_live4_or_kill != -1) return return_tactical(opp_live4_or_kill / BOARD_SIZE, opp_live4_or_kill % BOARD_SIZE, 0.40);
-        if (opp_double3 != -1) return return_tactical(opp_double3 / BOARD_SIZE, opp_double3 % BOARD_SIZE, 0.42);
+        if (opp_five != -1) return return_tactical(opp_five / BOARD_SIZE, opp_five % BOARD_SIZE, 0.45, static_cast<int>(empty_cells.size()));
+        if (my_force != -1) return return_tactical(my_force / BOARD_SIZE, my_force % BOARD_SIZE, 0.95, static_cast<int>(empty_cells.size()));
+        if (opp_kill != -1) return return_tactical(opp_kill / BOARD_SIZE, opp_kill % BOARD_SIZE, 0.40, static_cast<int>(empty_cells.size()));
+        if (opp_d3 != -1) return return_tactical(opp_d3 / BOARD_SIZE, opp_d3 % BOARD_SIZE, 0.42, static_cast<int>(empty_cells.size()));
     }
 
-    // 前 4 手限制在已有棋子 1 格紧邻内（或中心 5x5 内），防止开局散到外面
-    int cand_dist = (stone_count < 4) ? 1 : 2;
-    auto cands = get_candidate_moves(req.board, cand_dist);
-
+    // 获取神经网络先验（若启用 ONNX Runtime）
+    std::array<double, BOARD_CELLS> net_probs{};
+    bool has_net = false;
 #ifdef USE_ONNXRUNTIME
     if (impl_ && impl_->initialized && impl_->session) {
-        auto [root_probs, root_val] = impl_->eval_net(req.board, me);
+        auto [p, v] = impl_->eval_net(req.board, me);
+        net_probs = p;
+        has_net = true;
+    }
+#endif
 
-        int max_sims = 0;
-        if (req.difficulty == Difficulty::HARD) max_sims = 400;
-        else if (req.difficulty == Difficulty::MEDIUM) max_sims = 48;
-
-        struct MoveStat { int mv; double score; double q; };
-        std::vector<MoveStat> stats;
-
-        if (max_sims == 0) {
-            for (int mv : cands) stats.push_back({mv, root_probs[mv], root_val});
-            resp.search_nodes = 1;
-        } else {
-            MCTSNode root;
-            root.prior = 1.0;
-            double sum_p = 0.0;
-            for (int mv : cands) sum_p += root_probs[mv];
-            for (int mv : cands) {
-                auto ch = std::make_unique<MCTSNode>();
-                ch->prior = (sum_p > 1e-8) ? (root_probs[mv] / sum_p) : (1.0 / cands.size());
-                root.children[mv] = std::move(ch);
-            }
-
-            constexpr double cpuct = 1.5;
-            int sims_done = 0;
-            for (; sims_done < max_sims; ++sims_done) {
-                if (sims_done % 16 == 0) {
-                    auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - t0).count();
-                    if (now_ms >= std::max(50, req.time_budget_ms - 20)) break;
-                }
-
-                MCTSNode* node = &root;
-                auto sim_board = req.board;
-                int player = me;
-                std::vector<MCTSNode*> path{node};
-                int winner = 0;
-
-                while (!node->children.empty()) {
-                    double sqrt_n = std::sqrt(static_cast<double>(node->visits + 1));
-                    double best_score = -1e9;
-                    int best_mv = -1;
-                    MCTSNode* best_ch = nullptr;
-                    for (auto& kv : node->children) {
-                        double u = cpuct * kv.second->prior * sqrt_n / (1.0 + kv.second->visits);
-                        double s = -kv.second->q() + u;
-                        if (s > best_score) {
-                            best_score = s;
-                            best_mv = kv.first;
-                            best_ch = kv.second.get();
-                        }
-                    }
-                    int r = best_mv / BOARD_SIZE, c = best_mv % BOARD_SIZE;
-                    sim_board[best_mv] = player;
-                    path.push_back(best_ch);
-                    if (check_win_at(sim_board, r, c, player)) {
-                        winner = player;
-                        break;
-                    }
-                    player = (player == 1) ? 2 : 1;
-                    node = best_ch;
-                }
-
-                double leaf_v = 0.0;
-                if (winner != 0) {
-                    leaf_v = -1.0;
-                } else {
-                    auto lc = get_candidate_moves(sim_board, 2);
-                    if (!lc.empty()) {
-                        auto [lp, lv] = impl_->eval_net(sim_board, player);
-                        leaf_v = lv;
-                        double lsum = 0.0;
-                        for (int mv : lc) lsum += lp[mv];
-                        for (int mv : lc) {
-                            auto ch = std::make_unique<MCTSNode>();
-                            ch->prior = (lsum > 1e-8) ? (lp[mv] / lsum) : (1.0 / lc.size());
-                            node->children[mv] = std::move(ch);
-                        }
-                    }
-                }
-
-                double v = leaf_v;
-                for (auto it = path.rbegin(); it != path.rend(); ++it) {
-                    (*it)->visits += 1;
-                    (*it)->value_sum += v;
-                    v = -v;
-                }
-            }
-
-            for (const auto& kv : root.children) {
-                stats.push_back({kv.first, static_cast<double>(kv.second->visits), -kv.second->q()});
-            }
-            resp.search_nodes = sims_done;
-        }
-
-        std::sort(stats.begin(), stats.end(), [](const MoveStat& a, const MoveStat& b) {
-            return a.score > b.score;
-        });
-
-        double sum_s = 0.0;
-        for (const auto& st : stats) sum_s += std::max(0.0, st.score);
-        if (sum_s <= 1e-9) sum_s = 1.0;
-
-        size_t chosen = 0;
-        if (stone_count < 4 || req.difficulty == Difficulty::EASY) {
-            size_t pool = std::min<size_t>(stats.size(), stone_count < 4 ? 3 : 3);
-            std::vector<double> w;
-            for (size_t i = 0; i < pool; ++i) w.push_back(std::max(1e-4, stats[i].score));
-            std::mt19937 rng(static_cast<unsigned int>(
-                std::chrono::steady_clock::now().time_since_epoch().count()));
-            std::discrete_distribution<size_t> dist(w.begin(), w.end());
-            chosen = dist(rng);
-        }
+    // EASY 难度：仅紧邻候选 + 高温度采样（不深搜）
+    if (req.difficulty == Difficulty::EASY) {
+        auto cands = order_candidates(req.board, me, has_net ? &net_probs : nullptr,
+                                      (stone_count < 4) ? 1 : 2, 4);
+        std::vector<double> w(cands.size());
+        for (size_t i = 0; i < cands.size(); ++i) w[i] = std::pow(0.55, static_cast<double>(i));
+        std::mt19937 rng(static_cast<unsigned int>(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::discrete_distribution<size_t> dist(w.begin(), w.end());
+        int mv = cands[dist(rng)];
 
         resp.ok = true;
-        resp.best_move = {stats[chosen].mv / BOARD_SIZE, stats[chosen].mv % BOARD_SIZE};
-        resp.win_rate = std::clamp((stats[0].q + 1.0) * 0.5, 0.02, 0.98);
-        int k = std::min<int>(req.top_k, static_cast<int>(stats.size()));
+        resp.best_move = {mv / BOARD_SIZE, mv % BOARD_SIZE};
+        resp.win_rate = 0.50;
+        double sw = std::accumulate(w.begin(), w.end(), 0.0);
+        int k = std::min<int>(req.top_k, static_cast<int>(cands.size()));
         for (int i = 0; i < k; ++i) {
-            resp.top_moves.push_back({stats[i].mv / BOARD_SIZE, stats[i].mv % BOARD_SIZE, stats[i].score / sum_s});
+            resp.top_moves.push_back({cands[i] / BOARD_SIZE, cands[i] % BOARD_SIZE, w[i] / sw});
         }
+        resp.search_nodes = static_cast<int>(cands.size());
         resp.elapsed_ms = static_cast<int>(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - t0).count());
         return resp;
     }
-#endif
 
-    // 2. 无 ONNX Runtime 时的启发式兜底实现（同样限制在紧邻候选集 cands 内）
-    struct ScoredCell { int r; int c; double score; };
-    std::vector<ScoredCell> scored;
-    scored.reserve(cands.size());
-
-    double atk_weight = (req.difficulty == Difficulty::EASY) ? 0.8 : 1.1;
-    double def_weight = (req.difficulty == Difficulty::EASY) ? 0.6 : 1.0;
-
-    for (int cell : cands) {
-        int r = cell / BOARD_SIZE, c = cell % BOARD_SIZE;
-        scored.push_back({r, c, evaluate_point(req.board, r, c, me) * atk_weight +
-                                evaluate_point(req.board, r, c, opp) * def_weight});
-    }
-    std::sort(scored.begin(), scored.end(), [](const ScoredCell& a, const ScoredCell& b) {
-        return a.score > b.score;
-    });
-
-    double max_s = scored[0].score;
-    double temp = (stone_count < 4) ? 15.0 : (req.difficulty == Difficulty::EASY ? 40.0 : 1.0);
-    std::vector<double> probs(scored.size(), 0.0);
-    double sum_exp = 0.0;
-    for (size_t i = 0; i < scored.size(); ++i) {
-        probs[i] = std::exp((scored[i].score - max_s) / std::max(1.0, temp));
-        sum_exp += probs[i];
-    }
-    for (double& p : probs) p /= sum_exp;
-
-    size_t chosen_idx = 0;
-    if (stone_count < 4 || req.difficulty == Difficulty::EASY) {
-        size_t pool_limit = std::min<size_t>(scored.size(), stone_count < 4 ? 3 : 4);
-        std::vector<double> pool_probs(probs.begin(), probs.begin() + pool_limit);
+    // 前 4 手：在紧邻 1 格的高分中心着法中安全采样，防止散到边角
+    if (stone_count < 4) {
+        auto cands = order_candidates(req.board, me, has_net ? &net_probs : nullptr, 1, 3);
+        std::vector<double> w(cands.size());
+        for (size_t i = 0; i < cands.size(); ++i) w[i] = std::pow(0.5, static_cast<double>(i));
         std::mt19937 rng(static_cast<unsigned int>(
             std::chrono::steady_clock::now().time_since_epoch().count()));
-        std::discrete_distribution<size_t> dist(pool_probs.begin(), pool_probs.end());
-        chosen_idx = dist(rng);
+        std::discrete_distribution<size_t> dist(w.begin(), w.end());
+        int mv = cands[dist(rng)];
+
+        resp.ok = true;
+        resp.best_move = {mv / BOARD_SIZE, mv % BOARD_SIZE};
+        resp.win_rate = 0.52;
+        double sw = std::accumulate(w.begin(), w.end(), 0.0);
+        int k = std::min<int>(req.top_k, static_cast<int>(cands.size()));
+        for (int i = 0; i < k; ++i) {
+            resp.top_moves.push_back({cands[i] / BOARD_SIZE, cands[i] % BOARD_SIZE, w[i] / sw});
+        }
+        resp.search_nodes = static_cast<int>(cands.size());
+        resp.elapsed_ms = static_cast<int>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - t0).count());
+        return resp;
     }
 
-    resp.ok = true;
-    resp.best_move = {scored[chosen_idx].r, scored[chosen_idx].c};
-    resp.win_rate = std::clamp(0.5 + std::tanh(max_s / 5000.0) * 0.4, 0.05, 0.95);
-    int k = std::min<int>(req.top_k, static_cast<int>(scored.size()));
-    for (int i = 0; i < k; ++i) {
-        resp.top_moves.push_back({scored[i].r, scored[i].c, probs[i]});
+    // MEDIUM (depth 2) / HARD (迭代加深 depth 2 -> 4 -> 6)
+    int max_depth = (req.difficulty == Difficulty::HARD) ? 6 : 2;
+    int budget = std::max(50, req.time_budget_ms - 25);
+
+    SearchContext ctx;
+    ctx.root_me = me;
+    ctx.net_probs = has_net ? &net_probs : nullptr;
+    ctx.deadline = t0 + std::chrono::milliseconds(budget);
+
+    auto work_board = req.board;
+    int best_mv = order_candidates(req.board, me, ctx.net_probs, 2, 1)[0];
+    double best_val = 0.0;
+
+    for (int d = 2; d <= max_depth; d += 2) {
+        int cand_mv = best_mv;
+        double v = alphabeta(work_board, d, -INF_SCORE, INF_SCORE, me, ctx, cand_mv);
+        if (ctx.timed_out) break;
+        best_mv = cand_mv;
+        best_val = v;
+        if (std::abs(v) > 5e6) break; // 已找到必胜/必败定式
     }
-    resp.search_nodes = static_cast<int>(cands.size());
+
+    auto top_cands = order_candidates(req.board, me, ctx.net_probs, 2, std::max(3, req.top_k));
+    resp.ok = true;
+    resp.best_move = {best_mv / BOARD_SIZE, best_mv % BOARD_SIZE};
+    resp.win_rate = std::clamp(0.5 + std::tanh(best_val / 15000.0) * 0.48, 0.02, 0.98);
+
+    if (req.top_k > 0) {
+        resp.top_moves.push_back({best_mv / BOARD_SIZE, best_mv % BOARD_SIZE, 0.65});
+        double rem = 0.35;
+        int added = 1;
+        for (int cmv : top_cands) {
+            if (cmv == best_mv) continue;
+            if (added >= req.top_k) break;
+            resp.top_moves.push_back({cmv / BOARD_SIZE, cmv % BOARD_SIZE, rem / std::max(1, req.top_k - 1)});
+            ++added;
+        }
+    }
+
+    resp.search_nodes = ctx.nodes;
     resp.elapsed_ms = static_cast<int>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - t0).count());
