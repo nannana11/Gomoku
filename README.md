@@ -31,9 +31,9 @@
 
 公开便携包内置原创纸兔、溪獭和 8 个提示音。「设置 → 角色互动」可调整动画和音量。正式版也可通过程序旁的 `mascot-local/manifest.json` 加载奶龙等本地媒体。 [使用说明](docs/使用说明.md) · [素材来源与本地清单](resources/mascot/SOURCES.md)
 
-## 当前验收状态
+## 验收记录
 
-棋盘伙伴版本通过正式 Release 8 项与 Mock Release 9 项回归，并验证 Windows 便携包启动和高 DPI 全屏反馈。真实模型基准及 PyTorch 数值对照进度见引擎验收记录。 [棋盘伙伴验收](docs/棋盘伙伴验收.md) · [引擎验收记录](docs/验收记录.md)
+棋盘伙伴首版通过正式 Release 8 项与 Mock Release 9 项回归，并验证 Windows 便携包启动和高 DPI 全屏反馈。正式引擎的历次基准及 PyTorch 数值对照进度见验收记录。 [棋盘伙伴验收](docs/棋盘伙伴验收.md) · [引擎验收记录](docs/验收记录.md)
 
 ## 文件结构
 
@@ -41,7 +41,7 @@
 Gomoku/
 ├── src/                  Qt 界面、回合控制、规则、棋谱与 AI 适配
 ├── external/gomoku_ai/    C++ 接口、Mock 引擎和 ONNX 引擎
-├── ai_engine/            AI 团队交付的训练权重、独立引擎和模型说明
+├── ai_engine/            训练权重、独立引擎与共用 Alpha-Beta 搜索
 ├── resources/             Qt 内嵌界面和棋盘伙伴素材
 ├── docs/                  计划书、接口、验收记录和使用说明
 ├── design/                早期 HTML 交互原型
@@ -61,7 +61,7 @@ Gomoku/
 
 ## 构建与测试
 
-需要 Qt 6.5 及以上、CMake 3.21 及以上和兼容的 C++17 编译器。本地验收使用 Windows x64、Qt 6.8.3、MinGW-w64 13.1、CMake 4.4.3 和 Ninja 1.13.2。工具链的 `bin` 目录应在 `PATH` 中。Qt 6.8.3 的 Windows `moc` 在本机中文绝对路径下无法生成文件，使用 ASCII 源码和构建路径，或使用[打包脚本](#快速运行-windows-模拟版)自动暂存。
+需要 Qt 6.5 及以上、CMake 3.21 及以上和兼容的 C++17 编译器。本地验收使用 Windows x64、Qt 6.8.3、MinGW-w64 13.1、CMake 4.4.3 和 Ninja 1.13.2。工具链的 `bin` 目录应在 `PATH` 中。Qt 6.8.3 的 Windows `moc` 在本机中文绝对路径下无法生成文件，使用 ASCII 源码和构建路径，或使用[打包脚本](#快速运行-windows-模拟版)自动暂存。CMake 直接配置时默认使用 Mock 引擎，正式构建显式设置 `GOMOKU_USE_MOCK=OFF`。
 
 ```powershell
 cmake -S . -B build/mock -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
@@ -90,7 +90,15 @@ ctest --test-dir build/onnx --output-on-failure
 
 `GOMOKU_MODEL_FILE` 在新配置中可省略。复用旧构建目录时，显式传入模型路径可更新已有 CMake 缓存。应用默认从可执行文件旁的 `models/gomoku_model.onnx` 加载，也可用 `--model` 指定。CMake 会在构建及安装时同步指定权重和 ONNX Runtime DLL。接入其他兼容引擎时，可传 `GOMOKU_ENGINE_SOURCES` 或 `GOMOKU_ENGINE_LIBRARIES`，按需再传模型、头文件和运行库路径。所用库需要匹配应用的编译器、架构与 C++ ABI。
 
-简单与中等使用单次前向，困难使用 PUCT MCTS。开局采样只用于前四手，后续选最高分落点。
+桌面正式引擎和独立引擎共用 [Alpha-Beta 搜索](ai_engine/alpha_beta_search.cpp)。桌面版使用真实 ONNX 模型的策略输出作为搜索根节点的候选排序先验，并用价值输出换算当前执子方的胜率估计。三档均优先处理一步成五和必堵点。
+
+| 难度 | 正式桌面版落子策略 |
+| --- | --- |
+| 简单 | ONNX 策略直出，前四手在策略概率接近最高值的候选中采样。 |
+| 中等 | 在单步预算内执行深度 2 的 Alpha-Beta 搜索。 |
+| 困难 | 在单步预算内依次搜索深度 2、4、6，采用最近一轮完成的结果。 |
+
+预算内未完成首轮搜索时使用模型策略。Alpha-Beta 候选推荐度来自搜索排序，局面胜率仍来自 ONNX 价值头或确定性战术结果。原始接口与模型协议中的 MCTS 描述对应初始对接方案。
 
 ## 正式验收与打包
 
@@ -101,7 +109,7 @@ ctest --test-dir build/onnx --output-on-failure
 ./build/onnx/verify_onnx_outputs.exe ai_engine/gomoku_model.onnx models/pytorch-reference.gmkref
 ```
 
-数值工具分别检查两个输出的最大绝对误差是否严格小于 `1e-5`。实战工具让 AI 黑白各执 50 局，从实际棋局抽样验证困难档的 500、1000、1500 ms 预算，并报告墙钟耗时、引擎耗时及失败盘面。固定种子控制对手走法和抽样，模型的开局采样仍按协议执行。
+数值工具分别检查两个输出的最大绝对误差是否严格小于 `1e-5`。实战工具让 AI 黑白各执 50 局，从实际棋局抽样验证困难档的 500、1000、1500 ms 预算，并报告墙钟耗时、引擎耗时及失败盘面。固定种子控制对手走法和抽样，模型策略直出时的开局采样使用独立随机数。
 
 以下命令生成 Windows x64 正式候选包，默认使用 `ai_engine/gomoku_model.onnx`。可用 `-ModelFile` 指定替换权重。脚本为 Qt 和 ONNX SDK 创建 ASCII 暂存路径，校对包内模型的 SHA-256，再从 ZIP 解压副本验证默认模型加载、电脑应手和 Qt 窗口绘制。
 

@@ -42,7 +42,10 @@ elseif(GOMOKU_ONNXRUNTIME_ROOT)
         PATHS "${GOMOKU_ONNXRUNTIME_ROOT}/include" NO_DEFAULT_PATH REQUIRED)
     find_library(GOMOKU_ORT_LIBRARY NAMES onnxruntime onnxruntime.lib
         PATHS "${GOMOKU_ONNXRUNTIME_ROOT}/lib" NO_DEFAULT_PATH REQUIRED)
-    add_library(gomoku_engine STATIC external/gomoku_ai/onnx_gomoku_ai.cpp)
+    add_library(gomoku_engine STATIC
+        external/gomoku_ai/onnx_gomoku_ai.cpp
+        ai_engine/alpha_beta_search.cpp
+    )
     set(gomoku_engine_has_ort ON)
     find_package(Threads REQUIRED)
     target_link_libraries(gomoku_engine PRIVATE Threads::Threads)
@@ -65,6 +68,9 @@ endif()
 target_include_directories(gomoku_engine ${engine_visibility}
     "${CMAKE_CURRENT_SOURCE_DIR}/external/gomoku_ai"
 )
+if(gomoku_engine_has_ort)
+    target_include_directories(gomoku_engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ai_engine")
+endif()
 
 if(NOT GOMOKU_USE_MOCK)
     if(engine_headers)

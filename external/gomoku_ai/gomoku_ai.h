@@ -16,8 +16,8 @@ enum class Player : int {
 
 enum class Difficulty : int {
     EASY = 0,    // 入门：浅层规则/高温度采样，适合新手体验
-    MEDIUM = 1,  // 中等：轻量策略网络直出或极浅 MCTS，反应极快
-    HARD = 2     // 困难：完整策略+价值网络 + MCTS 联合搜索
+    MEDIUM = 1,  // 中等：策略先验与两层 Alpha-Beta
+    HARD = 2     // 困难：在时限内迭代加深 Alpha-Beta
 };
 
 struct Move {
@@ -59,7 +59,7 @@ struct AIResponse {
 
     // 调试与界面展示用统计信息
     int elapsed_ms = 0;                  // 本次推理实际耗时（毫秒）
-    int search_nodes = 0;                // MCTS 实际搜索节点数（直出模式为 1）
+    int search_nodes = 0;                // 评估的根节点与访问的搜索节点数
 };
 
 class GomokuAI {
@@ -83,7 +83,7 @@ public:
 
 private:
     struct Impl;
-    Impl* impl_ = nullptr; // PIMPL 模式隐藏底层模型与 MCTS 实现细节
+    Impl* impl_ = nullptr; // PIMPL 模式隐藏底层模型与搜索实现细节
 };
 
 } // namespace gomoku

@@ -62,7 +62,7 @@ int main(int argc, char** argv)
     request.board[10] = 2;
     request.board[112] = 1;
     request.board[224] = 2;
-    request.difficulty = Difficulty::MEDIUM;
+    request.difficulty = Difficulty::EASY;
     auto result = engine.think(request);
     legal(request, result);
     assert(index(result.best_move) == 223);
@@ -80,6 +80,21 @@ int main(int argc, char** argv)
     assert(std::abs(probabilityTotal - 1.0) < 1e-12);
     assert(distribution.front().prob == result.top_moves.front().prob);
     request.top_k = 3;
+
+    AIRequest openThree;
+    for (int col = 6; col <= 8; ++col) {
+        openThree.board[7 * BOARD_SIZE + col] = 1;
+        openThree.board[col] = 2;
+    }
+    for (const auto difficulty : {Difficulty::MEDIUM, Difficulty::HARD}) {
+        openThree.difficulty = difficulty;
+        result = engine.think(openThree);
+        legal(openThree, result);
+        assert(result.search_nodes > 1);
+        assert(result.best_move.row == 7 && (result.best_move.col == 5 || result.best_move.col == 9));
+        assert(!result.top_moves.empty());
+        assert(index({result.top_moves.front().row, result.top_moves.front().col}) == index(result.best_move));
+    }
 
     request.current_player = Player::WHITE;
     request.difficulty = Difficulty::EASY;
@@ -107,8 +122,10 @@ int main(int argc, char** argv)
     result = engine.think(request);
     if (result.ok) {
         legal(request, result);
-        assert(result.search_nodes == 1);
-        assert(index(result.best_move) == 224);
+        assert(result.win_rate == 0.4375);
+        if (result.search_nodes == 1) {
+            assert(index(result.best_move) == 224);
+        }
     } else {
         assert(result.error_msg.find("ONNX 根节点推理超过思考时限") != std::string::npos);
     }
@@ -174,7 +191,7 @@ int main(int argc, char** argv)
     result = engine.think(request);
     legal(request, result);
     assert(result.win_rate == 0.625);
-    assert(index(result.best_move) == 223);
+    assert(result.search_nodes > 1);
     assert(result.top_moves.empty());
     std::cout << "formal fixture assertions passed (HARD " << hardElapsed << " ms, " << hardNodes << " nodes)\n";
 }

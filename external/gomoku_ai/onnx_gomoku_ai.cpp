@@ -1,4 +1,5 @@
 #include "gomoku_ai.h"
+#include "alpha_beta_search.h"
 
 // Supply Windows SDK spellings missing in the strict-mode MinGW headers.
 #if defined(__MINGW32__)
@@ -21,7 +22,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <limits>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -203,7 +203,6 @@ public:
         if (deadline_ && deadline_->expired()) {
             return std::nullopt;
         }
-        const auto started = Clock::now();
         const auto opponent = other(player);
         for (int i = 0; i < BOARD_CELLS; ++i) {
             features_[i] = static_cast<float>(board[i] == player);
@@ -258,13 +257,7 @@ public:
         for (auto& prior : evaluation.priors) {
             prior.probability /= total;
         }
-        longestEvaluation_ = std::max(longestEvaluation_, Clock::now() - started);
         return evaluation;
-    }
-
-    bool fitsBefore(Clock::time_point deadline) const
-    {
-        return Clock::now() + longestEvaluation_ + std::chrono::milliseconds(1) < deadline;
     }
 
 private:
@@ -273,106 +266,11 @@ private:
     std::array<float, 3 * BOARD_CELLS> features_{};
     Ort::MemoryInfo memory_;
     Ort::Value input_;
-    Clock::duration longestEvaluation_{};
 };
-
-struct Node {
-    struct Edge {
-        int index;
-        double prior;
-        int visits = 0;
-        double valueSum = 0;
-        std::unique_ptr<Node> child;
-
-        double mean() const { return visits == 0 ? 0.0 : valueSum / visits; }
-    };
-
-    std::vector<Edge> edges;
-    std::optional<double> terminalValue;
-    int visits = 0;
-};
-
-void expand(Node& node, const Evaluation& eval)
-{
-    node.edges.reserve(eval.priors.size());
-    for (const auto& [index, probability] : eval.priors) {
-        node.edges.push_back({index, probability, 0, 0.0, nullptr});
-    }
-}
-
-Node::Edge& selectEdge(Node& node)
-{
-    const double exploration = 1.45 * std::sqrt(node.visits + 1.0);
-    const auto score = [exploration](const Node::Edge& edge) {
-        return edge.mean() + exploration * edge.prior / (1.0 + edge.visits);
-    };
-    return *std::max_element(node.edges.begin(), node.edges.end(), [&](const auto& left, const auto& right) {
-        return score(left) < score(right);
-    });
-}
-
-bool simulate(Node& root, const Board& initial, int player, int stones, Network& network,
-    Clock::time_point deadline, int& nodes)
-{
-    struct Step { Node* parent; Node::Edge* edge; };
-    std::array<Step, BOARD_CELLS> path;
-    int depth = 0;
-    Board board = initial;
-    Node* current = &root;
-    double leafValue = 0.0;
-    for (;;) {
-        auto& edge = selectEdge(*current);
-        path[depth++] = {current, &edge};
-        board[edge.index] = player;
-        ++stones;
-        if (!edge.child) {
-            auto child = std::make_unique<Node>();
-            if (formsFive(board, edge.index, player)) {
-                child->terminalValue = -1.0;
-            } else if (stones == BOARD_CELLS) {
-                child->terminalValue = 0.0;
-            } else {
-                if (!network.fitsBefore(deadline)) {
-                    return false;
-                }
-                const auto eval = network.evaluate(board, other(player));
-                if (!eval) {
-                    return false;
-                }
-                expand(*child, *eval);
-                leafValue = eval->value;
-            }
-            current = child.get();
-            edge.child = std::move(child);
-            ++nodes;
-            break;
-        }
-        current = edge.child.get();
-        if (current->terminalValue) {
-            break;
-        }
-        player = other(player);
-    }
-
-    if (current->terminalValue) {
-        leafValue = *current->terminalValue;
-    }
-    ++current->visits;
-    // Each stored edge value is from the player who chose that edge.
-    while (depth > 0) {
-        const auto [parent, edge] = path[--depth];
-        leafValue = -leafValue;
-        ++parent->visits;
-        ++edge->visits;
-        edge->valueSum += leafValue;
-    }
-    return true;
-}
 
 struct Choice {
     int index;
     double probability;
-    double openingValue;
 };
 
 std::vector<Choice> policyChoices(const Evaluation& evaluation)
@@ -380,18 +278,23 @@ std::vector<Choice> policyChoices(const Evaluation& evaluation)
     std::vector<Choice> choices;
     choices.reserve(evaluation.priors.size());
     for (const auto& [index, probability] : evaluation.priors) {
-        choices.push_back({index, probability, probability});
+        choices.push_back({index, probability});
     }
     return choices;
 }
 
-std::vector<Choice> searchChoices(const Node& root)
+std::vector<Choice> searchChoices(const std::vector<int>& orderedCells)
 {
     std::vector<Choice> choices;
-    for (const auto& edge : root.edges) {
-        if (edge.visits > 0) {
-            choices.push_back({edge.index, static_cast<double>(edge.visits) / root.visits, (edge.mean() + 1.0) / 2.0});
-        }
+    choices.reserve(orderedCells.size());
+    double total = 0.0;
+    for (int cell : orderedCells) {
+        const double weight = 1.0 / (choices.size() + 1);
+        choices.push_back({cell, weight});
+        total += weight;
+    }
+    for (auto& choice : choices) {
+        choice.probability /= total;
     }
     return choices;
 }
@@ -405,14 +308,12 @@ void rank(std::vector<Choice>& choices)
 
 int selectOpening(const std::vector<Choice>& choices, double margin, double temperature)
 {
-    const auto best = std::max_element(choices.begin(), choices.end(), [](const Choice& left, const Choice& right) {
-        return left.openingValue < right.openingValue;
-    });
+    const double best = choices.front().probability;
     std::vector<double> weights;
     weights.reserve(choices.size());
     for (const auto& choice : choices) {
-        const double scaled = choice.probability / choices.front().probability;
-        const bool safe = choice.openingValue >= best->openingValue - margin;
+        const double scaled = choice.probability / best;
+        const bool safe = choice.probability >= best - margin;
         weights.push_back(safe ? std::pow(scaled, 1.0 / temperature) : 0.0);
     }
     thread_local std::mt19937 random(std::random_device{}());
@@ -438,7 +339,7 @@ void forceMove(AIResponse& response, const std::vector<int>& cells, int topK)
     std::vector<Choice> choices;
     choices.reserve(cells.size());
     for (int index : cells) {
-        choices.push_back({index, probability, 0.0});
+        choices.push_back({index, probability});
     }
     setMove(response, cells.front(), choices, topK);
 }
@@ -499,12 +400,16 @@ AIResponse predict(Ort::Session& session, const AIRequest& request, Clock::time_
     const auto budget = std::chrono::milliseconds(request.time_budget_ms);
     const auto cleanupAllowance = std::min(std::chrono::milliseconds(20), budget / 4);
     const auto searchDeadline = started + budget - cleanupAllowance;
-    std::optional<RunDeadline> deadline;
-    if (request.difficulty == Difficulty::HARD) {
-        deadline.emplace(searchDeadline);
+    const bool easy = request.difficulty == Difficulty::EASY;
+    std::optional<Evaluation> evaluation;
+    {
+        std::optional<RunDeadline> deadline;
+        if (!easy) {
+            deadline.emplace(searchDeadline);
+        }
+        Network network(session, deadline ? &*deadline : nullptr);
+        evaluation = network.evaluate(board, player);
     }
-    Network network(session, deadline ? &*deadline : nullptr);
-    const auto evaluation = network.evaluate(board, player);
     if (!evaluation) {
         throw std::runtime_error("ONNX 根节点推理超过思考时限。");
     }
@@ -515,26 +420,24 @@ AIResponse predict(Ort::Session& session, const AIRequest& request, Clock::time_
         return response;
     }
 
-    std::vector<Choice> choices;
-    if (request.difficulty == Difficulty::HARD) {
-        Node root;
-        expand(root, *evaluation);
-        constexpr int maxSimulations = 800;
-        for (int i = 0; i < maxSimulations && network.fitsBefore(searchDeadline); ++i) {
-            if (!simulate(root, board, player, stones, network, searchDeadline, response.search_nodes)) {
-                break;
-            }
+    if (!easy && Clock::now() < searchDeadline) {
+        alpha_beta::Priors priors{};
+        for (const auto& [index, probability] : evaluation->priors) {
+            priors[index] = probability;
         }
-        choices = searchChoices(root);
-    }
-    if (choices.empty()) {
-        choices = policyChoices(*evaluation);
+        const int depth = request.difficulty == Difficulty::HARD ? 6 : 2;
+        const auto result = alpha_beta::search(board, request.current_player, &priors, depth, searchDeadline);
+        response.search_nodes += result.nodes;
+        if (result.completedDepth > 0) {
+            setMove(response, result.bestCell, searchChoices(result.orderedCells), request.top_k);
+            return response;
+        }
     }
 
+    auto choices = policyChoices(*evaluation);
     rank(choices);
     int best = choices.front().index;
     if (stones < 4) {
-        const bool easy = request.difficulty == Difficulty::EASY;
         best = selectOpening(choices, easy ? 0.05 : 0.03, easy ? 1.5 : 0.8);
     }
     setMove(response, best, choices, request.top_k);

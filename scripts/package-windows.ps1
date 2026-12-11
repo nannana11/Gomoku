@@ -166,6 +166,12 @@ try {
     foreach ($name in @('CMakeLists.txt', 'external', 'src', 'tests', 'resources', 'examples')) {
         Copy-Item -LiteralPath (Join-Path $repo $name) -Destination $stage -Recurse
     }
+    if ($formal) {
+        $searchSources = New-Item -ItemType Directory -Path (Join-Path $stage 'ai_engine')
+        foreach ($name in @('alpha_beta_search.cpp', 'alpha_beta_search.h')) {
+            Copy-Item -LiteralPath (Join-Path $repo "ai_engine/$name") -Destination $searchSources.FullName
+        }
+    }
 
     $configure = @('-S', $stage, '-B', $build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
         "-DCMAKE_MAKE_PROGRAM=$tools/ninja.exe", "-DCMAKE_CXX_COMPILER=$compiler/g++.exe",
