@@ -12,22 +12,19 @@
 #endif
 #endif
 #define ORT_API_MANUAL_INIT
-#include <onnxruntime_cxx_api.h>
+#include "onnx_run_control.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
-#include <mutex>
 #include <optional>
 #include <random>
 #include <stdexcept>
 #include <string_view>
-#include <thread>
 #include <utility>
 
 namespace gomoku {
@@ -151,58 +148,18 @@ struct Evaluation {
     std::vector<Prior> priors;
 };
 
-class RunDeadline {
-public:
-    explicit RunDeadline(Clock::time_point stopAt)
-        : stopAt_(stopAt), timer_([this] {
-            std::unique_lock lock(mutex_);
-            if (!finished_.wait_until(lock, stopAt_, [this] { return done_; })) {
-                // The ONNX API supports signaling termination from another thread.
-                if (auto* status = Ort::GetApi().RunOptionsSetTerminate(options_)) {
-                    Ort::GetApi().ReleaseStatus(status);
-                }
-            }
-        })
-    {
-    }
-
-    ~RunDeadline()
-    {
-        {
-            std::lock_guard lock(mutex_);
-            done_ = true;
-        }
-        finished_.notify_one();
-        timer_.join();
-    }
-
-    const Ort::RunOptions& options() const { return options_; }
-    bool expired() const { return Clock::now() >= stopAt_; }
-
-private:
-    Clock::time_point stopAt_;
-    Ort::RunOptions options_;
-    std::mutex mutex_;
-    std::condition_variable finished_;
-    bool done_ = false;
-    std::thread timer_;
-};
-
 class Network {
 public:
-    explicit Network(Ort::Session& session, const RunDeadline* deadline)
-        : session_(session), deadline_(deadline),
+    explicit Network(Ort::Session& session)
+        : session_(session),
           memory_(Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault)),
           input_(Ort::Value::CreateTensor<float>(memory_, features_.data(), features_.size(),
               inputShape.data(), inputShape.size()))
     {
     }
 
-    std::optional<Evaluation> evaluate(const Board& board, int player)
+    Evaluation evaluate(const Board& board, int player, const Ort::RunOptions& options)
     {
-        if (deadline_ && deadline_->expired()) {
-            return std::nullopt;
-        }
         const auto opponent = other(player);
         for (int i = 0; i < BOARD_CELLS; ++i) {
             features_[i] = static_cast<float>(board[i] == player);
@@ -211,20 +168,7 @@ public:
         }
 
         constexpr std::array<const char*, 2> outputs{policyName, valueName};
-        const Ort::RunOptions unlimited{nullptr};
-        const auto& options = deadline_ ? deadline_->options() : unlimited;
-        std::vector<Ort::Value> values;
-        try {
-            values = session_.Run(options, &inputName, &input_, 1, outputs.data(), outputs.size());
-        } catch (const Ort::Exception&) {
-            if (deadline_ && deadline_->expired()) {
-                return std::nullopt;
-            }
-            throw;
-        }
-        if (deadline_ && deadline_->expired()) {
-            return std::nullopt;
-        }
+        const auto values = session_.Run(options, &inputName, &input_, 1, outputs.data(), outputs.size());
         if (values[0].GetTensorTypeAndShapeInfo().GetShape() != std::vector<int64_t>{1, BOARD_CELLS} ||
             values[1].GetTensorTypeAndShapeInfo().GetShape() != std::vector<int64_t>{1, 1}) {
             throw std::runtime_error("模型本次推理输出的张量形状不符合协议。");
@@ -262,7 +206,6 @@ public:
 
 private:
     Ort::Session& session_;
-    const RunDeadline* deadline_;
     std::array<float, 3 * BOARD_CELLS> features_{};
     Ort::MemoryInfo memory_;
     Ort::Value input_;
@@ -283,18 +226,12 @@ std::vector<Choice> policyChoices(const Evaluation& evaluation)
     return choices;
 }
 
-std::vector<Choice> searchChoices(const std::vector<int>& orderedCells)
+std::vector<Choice> orderedChoices(const std::vector<int>& orderedCells)
 {
     std::vector<Choice> choices;
     choices.reserve(orderedCells.size());
-    double total = 0.0;
     for (int cell : orderedCells) {
-        const double weight = 1.0 / (choices.size() + 1);
-        choices.push_back({cell, weight});
-        total += weight;
-    }
-    for (auto& choice : choices) {
-        choice.probability /= total;
+        choices.push_back({cell, 0.0});
     }
     return choices;
 }
@@ -321,10 +258,12 @@ int selectOpening(const std::vector<Choice>& choices, double margin, double temp
     return choices[pick(random)].index;
 }
 
-void setMove(AIResponse& response, int index, const std::vector<Choice>& choices, int topK)
+void setMove(AIResponse& response, int index, const std::vector<Choice>& choices, int topK,
+             CandidateSource source)
 {
     response.ok = true;
     response.best_move = coordinates(index);
+    response.candidate_source = source;
     const int count = std::clamp(topK, 0, static_cast<int>(choices.size()));
     response.top_moves.reserve(count);
     for (int i = 0; i < count; ++i) {
@@ -335,17 +274,68 @@ void setMove(AIResponse& response, int index, const std::vector<Choice>& choices
 
 void forceMove(AIResponse& response, const std::vector<int>& cells, int topK)
 {
-    const double probability = 1.0 / cells.size();
-    std::vector<Choice> choices;
-    choices.reserve(cells.size());
-    for (int index : cells) {
-        choices.push_back({index, probability});
-    }
-    setMove(response, cells.front(), choices, topK);
+    setMove(response, cells.front(), orderedChoices(cells), topK, CandidateSource::Tactical);
 }
 
-AIResponse predict(Ort::Session& session, const AIRequest& request, Clock::time_point started)
+bool cancelled(const AIRequest& request)
 {
+    return request.cancel && request.cancel->load(std::memory_order_relaxed);
+}
+
+AIResponse failed(AIFailure reason, std::string message)
+{
+    AIResponse response;
+    response.estimate_source = EstimateSource::Unavailable;
+    response.failure = reason;
+    response.error_msg = std::move(message);
+    return response;
+}
+
+AIResponse cancelledResponse()
+{
+    return failed(AIFailure::Cancelled, "AI 请求已取消。");
+}
+
+struct RootEvaluation {
+    std::optional<Evaluation> evaluation;
+    AIFailure failure = AIFailure::None;
+    std::string error;
+};
+
+RootEvaluation evaluateRoot(Ort::Session* session, const AIRequest& request, int player,
+                            Clock::time_point deadline)
+{
+    if (cancelled(request)) return {std::nullopt, AIFailure::Cancelled, {}};
+    if (!session) return {std::nullopt, AIFailure::Model, "ONNX 引擎尚未初始化。"};
+    if (Clock::now() >= deadline) return {std::nullopt, AIFailure::Timeout, {}};
+
+    try {
+        ort_support::RunControl control(deadline, request.cancel.get());
+        if (const auto reason = control.stopReason(); reason != AIFailure::None) {
+            return {std::nullopt, reason, {}};
+        }
+        try {
+            auto evaluation = Network(*session).evaluate(request.board, player, control.options());
+            if (const auto reason = control.stopReason(); reason != AIFailure::None) {
+                return {std::nullopt, reason, {}};
+            }
+            return {std::move(evaluation), AIFailure::None, {}};
+        } catch (const std::exception& error) {
+            if (const auto reason = control.stopReason(); reason != AIFailure::None) {
+                return {std::nullopt, reason, {}};
+            }
+            return {std::nullopt, AIFailure::Model, error.what()};
+        }
+    } catch (const std::exception& error) {
+        return {std::nullopt, AIFailure::Model, error.what()};
+    } catch (...) {
+        return {std::nullopt, AIFailure::Model, "ONNX 推理时发生未知错误。"};
+    }
+}
+
+AIResponse predict(Ort::Session* session, const AIRequest& request, Clock::time_point started)
+{
+    if (cancelled(request)) return cancelledResponse();
     const int player = static_cast<int>(request.current_player);
     if (player != black && player != white) {
         throw std::invalid_argument("执子方必须为黑棋或白棋。");
@@ -373,6 +363,7 @@ AIResponse predict(Ort::Session& session, const AIRequest& request, Clock::time_
     std::vector<int> immediateWins;
     std::vector<int> mustBlock;
     for (int i = 0; i < BOARD_CELLS; ++i) {
+        if (cancelled(request)) return cancelledResponse();
         if (board[i] == empty) {
             if (formsFive(board, i, player)) {
                 immediateWins.push_back(i);
@@ -387,12 +378,14 @@ AIResponse predict(Ort::Session& session, const AIRequest& request, Clock::time_
     AIResponse response;
     if (!immediateWins.empty()) {
         response.win_rate = 1.0;
+        response.estimate_source = EstimateSource::Tactical;
         forceMove(response, immediateWins, request.top_k);
         return response;
     }
     if (mustBlock.size() > 1) {
         // A single move cannot cover multiple distinct winning points.
         response.win_rate = 0.0;
+        response.estimate_source = EstimateSource::Tactical;
         forceMove(response, mustBlock, request.top_k);
         return response;
     }
@@ -400,47 +393,60 @@ AIResponse predict(Ort::Session& session, const AIRequest& request, Clock::time_
     const auto budget = std::chrono::milliseconds(request.time_budget_ms);
     const auto cleanupAllowance = std::min(std::chrono::milliseconds(20), budget / 4);
     const auto searchDeadline = started + budget - cleanupAllowance;
+    const bool forcedBlock = !mustBlock.empty();
+    const auto rootDeadline = forcedBlock
+        ? std::min(searchDeadline, Clock::now() + std::chrono::milliseconds(20)) : searchDeadline;
     const bool easy = request.difficulty == Difficulty::EASY;
-    std::optional<Evaluation> evaluation;
-    {
-        std::optional<RunDeadline> deadline;
-        if (!easy) {
-            deadline.emplace(searchDeadline);
-        }
-        Network network(session, deadline ? &*deadline : nullptr);
-        evaluation = network.evaluate(board, player);
-    }
-    if (!evaluation) {
-        throw std::runtime_error("ONNX 根节点推理超过思考时限。");
-    }
-    response.win_rate = (evaluation->value + 1.0) / 2.0;
-    response.search_nodes = 1;
-    if (!mustBlock.empty()) {
+    const auto root = evaluateRoot(session, request, player, rootDeadline);
+    if (forcedBlock) {
         forceMove(response, mustBlock, request.top_k);
+        response.estimate_source = EstimateSource::Unavailable;
+        if (root.evaluation && !cancelled(request)) {
+            response.win_rate = (root.evaluation->value + 1.0) / 2.0;
+            response.search_nodes = 1;
+            response.estimate_source = EstimateSource::Model;
+        }
         return response;
     }
+    if (root.failure == AIFailure::Cancelled || cancelled(request)) return cancelledResponse();
+    if (root.failure == AIFailure::Timeout) {
+        return failed(AIFailure::Timeout, "ONNX 根节点推理超过思考时限。");
+    }
+    if (!root.evaluation) return failed(AIFailure::Model, root.error);
+
+    const auto& evaluation = *root.evaluation;
+    response.win_rate = (evaluation.value + 1.0) / 2.0;
+    response.estimate_source = EstimateSource::Model;
+    response.search_nodes = 1;
 
     if (!easy && Clock::now() < searchDeadline) {
         alpha_beta::Priors priors{};
-        for (const auto& [index, probability] : evaluation->priors) {
-            priors[index] = probability;
+        if (request.use_policy_prior) {
+            for (const auto& [index, probability] : evaluation.priors) {
+                priors[index] = probability;
+            }
         }
         const int depth = request.difficulty == Difficulty::HARD ? 6 : 2;
-        const auto result = alpha_beta::search(board, request.current_player, &priors, depth, searchDeadline);
+        const auto result = alpha_beta::search(board, request.current_player,
+            request.use_policy_prior ? &priors : nullptr, depth, searchDeadline, request.cancel.get());
+        if (cancelled(request)) return cancelledResponse();
         response.search_nodes += result.nodes;
         if (result.completedDepth > 0) {
-            setMove(response, result.bestCell, searchChoices(result.orderedCells), request.top_k);
+            response.completed_depth = result.completedDepth;
+            response.search_trend = alpha_beta::tacticalTrend(result);
+            setMove(response, result.bestCell, orderedChoices(result.orderedCells), request.top_k,
+                CandidateSource::AlphaBetaOrder);
             return response;
         }
     }
 
-    auto choices = policyChoices(*evaluation);
+    auto choices = policyChoices(evaluation);
     rank(choices);
     int best = choices.front().index;
     if (stones < 4) {
         best = selectOpening(choices, easy ? 0.05 : 0.03, easy ? 1.5 : 0.8);
     }
-    setMove(response, best, choices, request.top_k);
+    setMove(response, best, choices, request.top_k, CandidateSource::ModelPolicy);
     return response;
 }
 
@@ -503,14 +509,13 @@ AIResponse GomokuAI::think(const AIRequest& req) const
     const auto started = Clock::now();
     AIResponse response;
     try {
-        if (!impl_ || !impl_->session) {
-            throw std::runtime_error("ONNX 引擎尚未初始化。");
-        }
-        response = predict(*impl_->session, req, started);
+        response = predict(impl_ && impl_->session ? &*impl_->session : nullptr, req, started);
+    } catch (const std::invalid_argument& error) {
+        response = failed(AIFailure::InvalidRequest, error.what());
     } catch (const std::exception& error) {
-        response.error_msg = error.what();
+        response = failed(AIFailure::Model, error.what());
     } catch (...) {
-        response.error_msg = "ONNX 推理时发生未知错误。";
+        response = failed(AIFailure::Model, "ONNX 推理时发生未知错误。");
     }
     response.elapsed_ms = static_cast<int>(
         std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count());

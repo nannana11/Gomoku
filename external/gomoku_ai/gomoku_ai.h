@@ -1,5 +1,7 @@
 #pragma once
 #include <array>
+#include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -20,6 +22,11 @@ enum class Difficulty : int {
     HARD = 2     // 困难：在时限内迭代加深 Alpha-Beta
 };
 
+enum class EstimateSource { Heuristic, Model, Tactical, Unavailable };
+enum class CandidateSource { HeuristicOrder, ModelPolicy, AlphaBetaOrder, Tactical };
+enum class SearchTrend { None, Advantage, Disadvantage };
+enum class AIFailure { None, Cancelled, Timeout, Model, InvalidRequest };
+
 struct Move {
     int row = -1; // 0 ~ 14
     int col = -1; // 0 ~ 14
@@ -28,7 +35,7 @@ struct Move {
 struct CandidateMove {
     int row = -1;
     int col = -1;
-    double prob = 0.0; // 归一化推荐度 [0.0, 1.0]，可用于 UI“AI 提示/热力图”
+    double prob = 0.0; // ModelPolicy 时为归一化策略概率，其他来源按列表顺序解释
 };
 
 struct AIRequest {
@@ -47,6 +54,9 @@ struct AIRequest {
 
     // 希望额外返回的候选着法数量（用于 UI 提示/复盘）；0 表示不需要
     int top_k = 3;
+
+    std::shared_ptr<const std::atomic_bool> cancel; // true 时停止本次请求
+    bool use_policy_prior = true;                 // Alpha-Beta 根节点按模型策略辅助排序
 };
 
 struct AIResponse {
@@ -54,12 +64,18 @@ struct AIResponse {
     std::string error_msg;               // ok == false 时的错误原因
 
     Move best_move;                      // 保证合法：0 <= row,col < 15 且对应位置为 EMPTY
-    double win_rate = 0.5;               // current_player 视角的胜率估计 [0.0, 1.0]
+    double win_rate = 0.5;               // current_player 视角，Unavailable 时忽略
     std::vector<CandidateMove> top_moves;// 按推荐度降序排列，最多 top_k 个
 
     // 调试与界面展示用统计信息
     int elapsed_ms = 0;                  // 本次推理实际耗时（毫秒）
     int search_nodes = 0;                // 评估的根节点与访问的搜索节点数
+
+    EstimateSource estimate_source = EstimateSource::Heuristic;
+    CandidateSource candidate_source = CandidateSource::HeuristicOrder;
+    SearchTrend search_trend = SearchTrend::None;
+    AIFailure failure = AIFailure::None;
+    int completed_depth = 0;
 };
 
 class GomokuAI {

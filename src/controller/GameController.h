@@ -14,9 +14,15 @@ enum class Phase { Ready, HumanTurn, AIThinking, Finished, Error, Replay };
 struct Analysis {
     std::optional<double> blackWinRate;
     std::optional<gomoku::Move> bestMove;
+    std::optional<gomoku::Move> modelTopMove;
     std::vector<gomoku::CandidateMove> candidates;
+    gomoku::Player evaluatedPlayer = gomoku::Player::EMPTY;
+    gomoku::EstimateSource estimateSource = gomoku::EstimateSource::Unavailable;
+    gomoku::CandidateSource candidateSource = gomoku::CandidateSource::HeuristicOrder;
+    gomoku::SearchTrend searchTrend = gomoku::SearchTrend::None;
     int elapsedMs = 0;
     int searchNodes = 0;
+    int completedDepth = 0;
     int moveCount = 0;
     quint64 revision = 0;
 };

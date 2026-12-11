@@ -53,7 +53,7 @@ QLabel#pageTitle { font-size: 24px; font-weight: 700; color: #302b45; }
 QLabel#matchTitle { font-size: 17px; font-weight: 700; color: #3a3056;
     padding: 6px 18px; border-radius: 12px; background: rgba(247,240,255,213); }
 QLabel#cardTitle { font-size: 16px; font-weight: 700; color: #33284c; }
-QLabel#subtle { color: #665e76; }
+QLabel#subtle, QLabel#evaluationCaption, QLabel#evaluationScope, QLabel#searchTrend, QLabel#candidateText { color: #665e76; }
 QLabel#evaluation { color: #6345a5; font-size: 22px; font-weight: 700; }
 QLabel#turn { color: #5b3d91; font-weight: 700; }
 QLabel#engineStatus { color: #483963; font-weight: 650; }
@@ -401,7 +401,7 @@ public:
         setAccessibleDescription(black ? QStringLiteral("黑棋 %1%，白棋 %2%")
                                              .arg(*black * 100, 0, 'f', 1)
                                              .arg((1 - *black) * 100, 0, 'f', 1)
-                                       : QStringLiteral("暂无分析"));
+                                       : QStringLiteral("暂无估计"));
         update();
     }
 
@@ -440,9 +440,10 @@ public:
         setAccessibleName(QStringLiteral("候选落点在棋盘上的分布"));
     }
 
-    void setCandidates(const std::vector<gomoku::CandidateMove>& candidates)
+    void setCandidates(const std::vector<gomoku::CandidateMove>& candidates, bool showPolicyStrength)
     {
         candidates_ = candidates;
+        showPolicyStrength_ = showPolicyStrength;
         update();
     }
 
@@ -465,13 +466,15 @@ protected:
         for (const auto& move : candidates_) {
             const QPointF center(area.left() + spacing * move.col, area.top() + spacing * move.row);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(140, 83, 198, 105 + qRound(move.prob * 150)));
+            const int alpha = showPolicyStrength_ ? 105 + qRound(move.prob * 150) : 160;
+            painter.setBrush(QColor(140, 83, 198, alpha));
             painter.drawEllipse(center, 3.5, 3.5);
         }
     }
 
 private:
     std::vector<gomoku::CandidateMove> candidates_;
+    bool showPolicyStrength_ = false;
 };
 
 MainWindow::MainWindow(game::GameController* controller, QString engineMode, QWidget* parent)
@@ -651,22 +654,24 @@ QWidget* MainWindow::buildAnalysis()
     auto* panel = new QWidget;
     auto* layout = column(panel, 0, 9);
     auto* evaluation = contents(card(layout, QStringLiteral("局面评估")));
-    evaluationCaption_ = label({}, QStringLiteral("subtle"));
+    evaluationCaption_ = label({}, QStringLiteral("evaluationCaption"));
     evaluation->addWidget(evaluationCaption_);
     evaluation_ = label({}, QStringLiteral("evaluation"));
     evaluation->addWidget(evaluation_);
     winRate_ = new WinRateBar;
     evaluation->addWidget(winRate_);
-    evaluationScope_ = label({}, QStringLiteral("subtle"));
+    evaluationScope_ = label({}, QStringLiteral("evaluationScope"));
     evaluationScope_->setWordWrap(true);
     evaluation->addWidget(evaluationScope_);
+    searchTrend_ = label({}, QStringLiteral("searchTrend"));
+    evaluation->addWidget(searchTrend_);
 
     mascotPanel_ = new MascotPanel;
     layout->addWidget(mascotPanel_);
 
     auto* recommendations = contents(card(layout, QStringLiteral("AI 推荐落点")));
     auto* grid = row();
-    candidateText_ = label({}, QStringLiteral("subtle"));
+    candidateText_ = label({}, QStringLiteral("candidateText"));
     candidateText_->setWordWrap(true);
     candidateText_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     grid->addWidget(candidateText_, 1);
@@ -887,6 +892,9 @@ void MainWindow::showPage(int index)
     if (index != GamePage) {
         mascotReactions_->setEnabled(false);
     }
+    if (pages_->currentIndex() == GamePage && !replayActive && controller_->hintPending()) {
+        controller_->cancelAnalysis();
+    }
     controller_->setReplayActive(replayActive);
     pages_->setCurrentIndex(index);
     navButtons_[static_cast<std::size_t>(index)]->setChecked(true);
@@ -952,31 +960,66 @@ void MainWindow::refreshAnalysis()
     const auto& analysis = controller_->analysis();
     const auto aiSide = game::RulesEngine::opponent(controller_->options().human);
     const bool hasCurrentAnalysis = analysis && analysis->revision == controller_->revision();
-    evaluationCaption_->setText(analysis && analysis->blackWinRate && !hasCurrentAnalysis
-        ? QStringLiteral("电脑落子前估计") : QStringLiteral("AI 估计胜率"));
-    if (analysis && analysis->blackWinRate) {
+    const bool hasEstimate = analysis && analysis->blackWinRate;
+    const bool tacticalEstimate = hasEstimate && analysis->estimateSource == gomoku::EstimateSource::Tactical;
+    const QString estimateKind = tacticalEstimate ? QStringLiteral("战术判定") : QStringLiteral("模型胜率估计");
+    evaluationCaption_->setText(analysis && !hasCurrentAnalysis
+        ? QStringLiteral("电脑落子前 · %1").arg(estimateKind) : estimateKind);
+    const QString scope = analysis ? QStringLiteral("第 %1 手后分析").arg(analysis->moveCount) : QString();
+    if (hasEstimate) {
         const double black = *analysis->blackWinRate;
         const double ai = aiSide == Player::BLACK ? black : 1.0 - black;
         evaluation_->setText(QStringLiteral("%1  %2%").arg(sideName(aiSide)).arg(ai * 100, 0, 'f', 1));
-        evaluationScope_->setText(QStringLiteral("第 %1 手后分析  黑 %2%  白 %3%")
-                                       .arg(analysis->moveCount).arg(black * 100, 0, 'f', 1)
+        evaluationScope_->setText(QStringLiteral("%1  黑 %2%  白 %3%")
+                                       .arg(scope).arg(black * 100, 0, 'f', 1)
                                        .arg((1 - black) * 100, 0, 'f', 1));
         winRate_->setValue(black);
     } else {
-        evaluation_->setText(QStringLiteral("—"));
-        evaluationScope_->setText(QStringLiteral("落子或请求提示后查看估计值"));
+        evaluation_->setText(QStringLiteral("暂无估计"));
+        evaluationScope_->setText(scope.isEmpty() ? QStringLiteral("落子或请求提示后查看估计值") : scope);
         winRate_->setValue(std::nullopt);
     }
+
+    QString trend;
+    if (analysis && analysis->searchTrend != gomoku::SearchTrend::None) {
+        trend = QStringLiteral("搜索倾向  %1%2").arg(sideName(analysis->evaluatedPlayer),
+            analysis->searchTrend == gomoku::SearchTrend::Advantage ? QStringLiteral("占优") : QStringLiteral("受压"));
+    }
+    searchTrend_->setText(trend);
+    searchTrend_->setVisible(!trend.isEmpty());
+
+    const bool modelPolicy = analysis && analysis->candidateSource == gomoku::CandidateSource::ModelPolicy;
     std::vector<gomoku::CandidateMove> candidates;
     QStringList suggestions;
-    if (hasCurrentAnalysis) {
-        candidates = analysis->candidates;
-        for (const auto& move : candidates) {
-            suggestions << QStringLiteral("%1.  %2    %3%").arg(suggestions.size() + 1)
-                               .arg(coordinate({move.row, move.col})).arg(move.prob * 100, 0, 'f', 1);
+    const bool chosenDiffersFromModel = analysis && analysis->bestMove && analysis->modelTopMove
+        && game::RulesEngine::index(*analysis->bestMove) != game::RulesEngine::index(*analysis->modelTopMove);
+    if (chosenDiffersFromModel) {
+        suggestions << QStringLiteral("%1 %2").arg(hasCurrentAnalysis ? QStringLiteral("建议落点") : QStringLiteral("实际落子"),
+                                                    coordinate(*analysis->bestMove));
+        if (!hasCurrentAnalysis) {
+            suggestions << QStringLiteral("模型首选 %1").arg(coordinate(*analysis->modelTopMove));
         }
-        if (suggestions.isEmpty() && analysis->bestMove)
-            suggestions << QStringLiteral("推荐 %1").arg(coordinate(*analysis->bestMove));
+    }
+    if (hasCurrentAnalysis && controller_->options().showCandidates) {
+        candidates = analysis->candidates;
+        if (!candidates.empty()) {
+            if (modelPolicy) {
+                suggestions << QStringLiteral("策略推荐度");
+            } else if (analysis->candidateSource == gomoku::CandidateSource::AlphaBetaOrder) {
+                suggestions << QStringLiteral("首项经搜索，余项按启发式排序");
+            }
+        }
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            const auto& move = candidates[i];
+            QString entry = QStringLiteral("%1.  %2").arg(i + 1).arg(coordinate({move.row, move.col}));
+            if (modelPolicy) {
+                entry += QStringLiteral("    %1%").arg(move.prob * 100, 0, 'f', 1);
+            }
+            suggestions << entry;
+        }
+    }
+    if (suggestions.isEmpty() && hasCurrentAnalysis && analysis->bestMove) {
+        suggestions << QStringLiteral("建议落点 %1").arg(coordinate(*analysis->bestMove));
     }
     if (suggestions.isEmpty()) {
         candidateText_->setText(controller_->options().showCandidates ? QStringLiteral("点击提示，查看本手推荐")
@@ -984,9 +1027,13 @@ void MainWindow::refreshAnalysis()
     } else {
         candidateText_->setText(suggestions.join(QLatin1Char('\n')));
     }
-    candidateMap_->setCandidates(candidates);
+    candidateMap_->setCandidates(candidates, modelPolicy);
     statusTiming_->setText(analysis ? QStringLiteral("耗时 %1 ms").arg(analysis->elapsedMs) : QString());
-    statusNodes_->setText(analysis ? QStringLiteral("搜索节点 %1").arg(analysis->searchNodes) : QString());
+    QString nodes = analysis ? QStringLiteral("搜索节点 %1").arg(analysis->searchNodes) : QString();
+    if (analysis && analysis->completedDepth > 0) {
+        nodes += QStringLiteral(" · 深度 %1").arg(analysis->completedDepth);
+    }
+    statusNodes_->setText(nodes);
 }
 
 void MainWindow::restartGame()

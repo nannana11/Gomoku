@@ -1,9 +1,11 @@
 #include "gomoku_ai.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -14,6 +16,7 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 using namespace gomoku;
+using namespace std::chrono_literals;
 
 constexpr int budgetMs = 90;
 constexpr int baselineBudgetMs = 15000;
@@ -83,6 +86,24 @@ void measuredCancellation(const Measured& actual, const Measured& baseline)
         "The reported cancellation duration did not drop below the slow inference.");
 }
 
+Measured cancelActive(const GomokuAI& engine, AIRequest request, std::chrono::milliseconds probe)
+{
+    const auto flag = std::make_shared<std::atomic_bool>(false);
+    request.cancel = flag;
+    std::promise<void> started;
+    auto active = started.get_future();
+    auto work = std::async(std::launch::async, [&] {
+        started.set_value();
+        return think(engine, request);
+    });
+    active.wait();
+    const auto previous = work.wait_for(probe);
+    flag->store(true, std::memory_order_relaxed);
+    auto result = work.get();
+    require(previous == std::future_status::timeout, "The request finished before explicit cancellation was issued.");
+    return result;
+}
+
 void run(const std::filesystem::path& fixtures)
 {
     GomokuAI slowEngine;
@@ -97,16 +118,45 @@ void run(const std::filesystem::path& fixtures)
     std::cout << "Slow fixture baseline " << baseline.wallMs << " ms\n";
     require(baseline.wallMs >= minimumSlowMs, "The slow graph did not exceed the short budget by enough to test cancellation.");
 
-    slowRoot.difficulty = Difficulty::HARD;
     slowRoot.time_budget_ms = budgetMs;
-    const auto cancelled = think(slowEngine, slowRoot);
-    require(!cancelled.response.ok, "The slow root unexpectedly returned a move after the deadline.");
-    const auto& error = cancelled.response.error_msg;
-    require(error.find("ONNX") != std::string::npos &&
-        (error.find("思考时限") != std::string::npos || error.find("预算") != std::string::npos ||
-            error.find("budget") != std::string::npos || error.find("deadline") != std::string::npos),
-        "The root cancellation did not expose an ONNX budget error.");
-    measuredCancellation(cancelled, baseline);
+    double maxTimeoutWall = 0.0;
+    for (const auto difficulty : {Difficulty::EASY, Difficulty::MEDIUM, Difficulty::HARD}) {
+        slowRoot.difficulty = difficulty;
+        const auto timedOut = think(slowEngine, slowRoot);
+        require(!timedOut.response.ok && timedOut.response.failure == AIFailure::Timeout,
+            "The slow root did not report a typed budget timeout.");
+        require(timedOut.response.estimate_source == EstimateSource::Unavailable,
+            "A timed-out root should expose no model estimate.");
+        const auto& error = timedOut.response.error_msg;
+        require(error.find("ONNX") != std::string::npos && error.find("思考时限") != std::string::npos,
+            "The root deadline did not expose an ONNX budget error.");
+        measuredCancellation(timedOut, baseline);
+        maxTimeoutWall = std::max(maxTimeoutWall, timedOut.wallMs);
+    }
+
+    AIRequest explicitRequest = slowRoot;
+    explicitRequest.difficulty = Difficulty::EASY;
+    explicitRequest.time_budget_ms = baselineBudgetMs;
+    const auto explicitCancellation = cancelActive(slowEngine, explicitRequest, 30ms);
+    require(!explicitCancellation.response.ok && explicitCancellation.response.failure == AIFailure::Cancelled,
+        "Explicit cancellation of a live graph did not return a typed cancellation.");
+    measuredCancellation(explicitCancellation, baseline);
+
+    AIRequest onlyBlock = explicitRequest;
+    for (const int col : {0, 1, 2, 4, 5}) onlyBlock.board[col] = static_cast<int>(Player::WHITE);
+    const auto assertBlock = [&](const Measured& block) {
+        legal(block, onlyBlock);
+        require(checkedIndex(block.response.best_move, onlyBlock) == 3 &&
+            block.response.candidate_source == CandidateSource::Tactical &&
+            block.response.estimate_source == EstimateSource::Unavailable &&
+            block.response.failure == AIFailure::None,
+            "The proven unique edge block did not survive an unavailable ONNX estimate.");
+        measuredCancellation(block, baseline);
+    };
+    assertBlock(think(slowEngine, onlyBlock));
+    assertBlock(cancelActive(slowEngine, onlyBlock, 5ms));
+    onlyBlock.time_budget_ms = 1;
+    assertBlock(think(slowEngine, onlyBlock));
 
     AIRequest fastRoot = slowRoot;
     fastRoot.board.front() = static_cast<int>(Player::BLACK);
@@ -138,9 +188,16 @@ void run(const std::filesystem::path& fixtures)
     const auto uninterrupted = think(canonical, ordinary);
     legal(uninterrupted, ordinary);
     require(uninterrupted.response.search_nodes > 1, "HARD did not visit any Alpha-Beta search nodes.");
+    ordinary.time_budget_ms = 1000;
+    const auto cancelledSearch = cancelActive(canonical, ordinary, 15ms);
+    require(!cancelledSearch.response.ok && cancelledSearch.response.failure == AIFailure::Cancelled,
+        "Explicit cancellation during Alpha-Beta did not return a typed cancellation.");
+    require(cancelledSearch.wallMs < 300.0, "Alpha-Beta continued despite cancellation.");
+    legal(think(canonical, ordinary), ordinary);
 
-    std::cout << "Root cancellation " << cancelled.wallMs << " ms, root-only ONNX with Alpha-Beta "
-              << alphaBeta.wallMs << " ms, canonical HARD " << uninterrupted.response.search_nodes << " nodes\n";
+    std::cout << "Root timeout max " << maxTimeoutWall << " ms, explicit ONNX cancel "
+        << explicitCancellation.wallMs << " ms, explicit search cancel " << cancelledSearch.wallMs
+        << " ms, canonical HARD " << uninterrupted.response.search_nodes << " nodes\n";
 }
 
 int command(int argc, const std::filesystem::path& fixtures)

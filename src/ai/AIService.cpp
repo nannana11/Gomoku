@@ -1,5 +1,6 @@
 #include "AIService.h"
 
+#include <QDebug>
 #include <QElapsedTimer>
 
 #include <algorithm>
@@ -40,14 +41,20 @@ public:
         timer.start();
         gomoku::AIResponse response;
         try {
-            if (engine_) {
+            if (request.cancel && request.cancel->load(std::memory_order_relaxed)) {
+                response.failure = gomoku::AIFailure::Cancelled;
+                response.error_msg = tr("AI 请求已取消。").toStdString();
+            } else if (engine_) {
                 response = engine_->think(request);
             } else {
+                response.failure = gomoku::AIFailure::Model;
                 response.error_msg = tr("AI 引擎尚未初始化。").toStdString();
             }
         } catch (const std::exception& exception) {
+            response.failure = gomoku::AIFailure::Model;
             response.error_msg = exception.what();
         } catch (...) {
+            response.failure = gomoku::AIFailure::Model;
             response.error_msg = tr("AI 推理时发生未知错误。").toStdString();
         }
         emit finished(requestId, std::move(response), timer.elapsed());
@@ -77,9 +84,13 @@ AIService::AIService(QObject* parent)
 
 AIService::~AIService()
 {
-    watchdog_.stop();
+    invalidate();
     workerThread_.quit();
-    workerThread_.wait();
+    if (!workerThread_.wait(3000)) {
+        // Keep the worker and its engine alive if a runtime call has not returned.
+        qWarning("AI worker is still exiting after the cancellation grace period.");
+        workerThread_.wait();
+    }
 }
 
 void AIService::initialize(const QString& modelPath)
@@ -104,9 +115,15 @@ void AIService::submit(quint64 requestId, gomoku::AIRequest request)
 void AIService::invalidate()
 {
     pending_.reset();
+    cancelActive();
+}
+
+void AIService::cancelActive()
+{
+    watchdog_.stop();
     if (active_) {
         active_->deliverable = false;
-        watchdog_.stop();
+        active_->cancel->store(true, std::memory_order_relaxed);
     }
 }
 
@@ -119,7 +136,9 @@ void AIService::dispatchNext()
     pending_.reset();
     constexpr int schedulingAllowanceMs = 120;
     const int budget = std::clamp(task.request.time_budget_ms, 1, std::numeric_limits<int>::max() - schedulingAllowanceMs);
-    active_ = ActiveRequest{task.id, budget + schedulingAllowanceMs};
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    task.request.cancel = cancel;
+    active_ = ActiveRequest{task.id, budget + schedulingAllowanceMs, std::move(cancel)};
     watchdog_.start(active_->timeoutMs);
     QMetaObject::invokeMethod(worker_, [worker = worker_, task = std::move(task)] {
         worker->think(task.id, task.request);
@@ -160,8 +179,9 @@ void AIService::expireRequest()
     if (!active_ || !active_->deliverable) {
         return;
     }
-    active_->deliverable = false;
-    emit requestTimedOut(active_->id);
+    const auto requestId = active_->id;
+    cancelActive();
+    emit requestTimedOut(requestId);
 }
 
 #include "AIService.moc"

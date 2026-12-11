@@ -44,6 +44,8 @@ AIResponse legalResponse(Move move, double winRate = 0.5)
     response.win_rate = winRate;
     response.elapsed_ms = 17;
     response.search_nodes = 42;
+    response.estimate_source = gomoku::EstimateSource::Model;
+    response.candidate_source = gomoku::CandidateSource::ModelPolicy;
     return response;
 }
 
@@ -64,6 +66,7 @@ private slots:
     void controllerBlackAlwaysStarts();
     void controllerRecoversFromErrors();
     void controllerKeepsHintsReadOnly();
+    void controllerSeparatesEstimatesAndRankings();
     void controllerRejectsStaleMoves();
 };
 
@@ -340,8 +343,11 @@ void GameTest::controllerRecoversFromErrors()
     QVERIFY(controller.retry());
 
     const auto timeoutId = service.submissions.back().id;
-    emit service.requestTimedOut(timeoutId);
+    AIResponse timedOut;
+    timedOut.failure = gomoku::AIFailure::Timeout;
+    emit service.responseReady(timeoutId, timedOut);
     QCOMPARE(controller.phase(), Phase::Error);
+    QCOMPARE(controller.statusMessage(), QStringLiteral("AI 思考超时，请重试"));
     QVERIFY(controller.retry());
     QVERIFY(service.submissions.back().id != timeoutId);
     emit service.responseReady(timeoutId, legalResponse({0, 2}));
@@ -418,6 +424,51 @@ void GameTest::controllerKeepsHintsReadOnly()
     QVERIFY(controller.analysis());
     QVERIFY(controller.analysis()->bestMove);
     QVERIFY(controller.analysis()->candidates.empty());
+}
+
+void GameTest::controllerSeparatesEstimatesAndRankings()
+{
+    ControlledAIService service;
+    GameController controller(&service);
+    controller.initialize({});
+    emit service.initialized(true, {});
+    controller.startGame();
+    QVERIFY(controller.playHuman({7, 7}));
+
+    auto reply = legalResponse({7, 8}, 0.25);
+    reply.top_moves = {{7, 8, 0.1}, {8, 8, 0.4}};
+    emit service.responseReady(service.submissions.back().id, reply);
+    QVERIFY(controller.analysis());
+    const auto& historical = *controller.analysis();
+    QCOMPARE(historical.estimateSource, gomoku::EstimateSource::Model);
+    QCOMPARE(historical.evaluatedPlayer, Player::WHITE);
+    QCOMPARE(*historical.blackWinRate, 0.75);
+    QCOMPARE(historical.moveCount, 1);
+    QVERIFY(historical.revision < controller.revision());
+    QVERIFY(historical.bestMove && historical.modelTopMove);
+    QCOMPARE(RulesEngine::index(*historical.bestMove), RulesEngine::index({7, 8}));
+    QCOMPARE(RulesEngine::index(*historical.modelTopMove), RulesEngine::index({8, 8}));
+    QVERIFY(historical.candidates.empty());
+
+    QVERIFY(controller.requestHint());
+    auto hint = legalResponse({6, 6}, 0.9);
+    hint.estimate_source = gomoku::EstimateSource::Unavailable;
+    hint.candidate_source = gomoku::CandidateSource::AlphaBetaOrder;
+    hint.search_trend = gomoku::SearchTrend::Disadvantage;
+    hint.completed_depth = 2;
+    hint.top_moves = {{6, 6, 0.1}, {6, 8, 0.7}};
+    emit service.responseReady(service.submissions.back().id, hint);
+    QVERIFY(controller.analysis());
+    const auto& current = *controller.analysis();
+    QVERIFY(!current.blackWinRate);
+    QVERIFY(!current.modelTopMove);
+    QCOMPARE(current.evaluatedPlayer, Player::BLACK);
+    QCOMPARE(current.searchTrend, gomoku::SearchTrend::Disadvantage);
+    QCOMPARE(current.completedDepth, 2);
+    QCOMPARE(current.candidates.size(), std::size_t{2});
+    QCOMPARE(current.candidates.front().col, 6);
+    QCOMPARE(current.moveCount, 2);
+    QCOMPARE(current.revision, controller.revision());
 }
 
 void GameTest::controllerRejectsStaleMoves()

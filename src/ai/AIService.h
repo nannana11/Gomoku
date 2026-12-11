@@ -8,6 +8,8 @@
 #include <QThread>
 #include <QTimer>
 
+#include <atomic>
+#include <memory>
 #include <optional>
 
 Q_DECLARE_METATYPE(gomoku::AIResponse)
@@ -39,12 +41,14 @@ private:
     struct ActiveRequest {
         quint64 id;
         int timeoutMs;
+        std::shared_ptr<std::atomic_bool> cancel;
         bool deliverable = true;
     };
 
     void dispatchNext();
     void completeInitialization(bool ok, const QString& error);
     void completeRequest(quint64 requestId, gomoku::AIResponse response, qint64 durationMs);
+    void cancelActive();
     void expireRequest();
 
     QThread workerThread_;
