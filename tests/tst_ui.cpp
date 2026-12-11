@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 #include "ai/AIService.h"
 #include "controller/GameController.h"
@@ -108,15 +109,20 @@ public:
 
     bool reply(gomoku::Move move)
     {
+        gomoku::AIResponse response;
+        response.ok = true;
+        response.best_move = move;
+        return publish(std::move(response));
+    }
+
+    bool publish(gomoku::AIResponse response)
+    {
         if (!pending_) {
             return false;
         }
         const auto id = *pending_;
         pending_.reset();
-        gomoku::AIResponse response;
-        response.ok = true;
-        response.best_move = move;
-        emit responseReady(id, response);
+        emit responseReady(id, std::move(response));
         return true;
     }
 
@@ -134,6 +140,7 @@ private slots:
     void init();
     void mapsMouseAndKeyboardToIntersections();
     void rendersAcrossWindowSizes();
+    void labelsAnalysisSourcesAndTheChosenMove();
     void playsRestartsAndResignsThroughControls();
     void replaysAndRoundTripsJsonWithoutChangingLiveGame();
     void persistsDefaultsThroughSettings();
@@ -255,6 +262,88 @@ void UiTest::rendersAcrossWindowSizes()
         }
     }
 
+}
+
+void UiTest::labelsAnalysisSourcesAndTheChosenMove()
+{
+    ScenarioAI engine;
+    game::GameController controller(&engine);
+    MainWindow window(&controller, QStringLiteral("确定性测试"));
+    window.resize(1100, 700);
+    window.show();
+    controller.initialize({});
+
+    auto* caption = window.findChild<QLabel*>(QStringLiteral("evaluationCaption"));
+    auto* estimate = window.findChild<QLabel*>(QStringLiteral("evaluation"));
+    auto* scope = window.findChild<QLabel*>(QStringLiteral("evaluationScope"));
+    auto* trend = window.findChild<QLabel*>(QStringLiteral("searchTrend"));
+    auto* candidates = window.findChild<QLabel*>(QStringLiteral("candidateText"));
+    auto* hint = window.findChild<QPushButton*>(QStringLiteral("requestHint"));
+    auto* history = window.findChild<QTableWidget*>(QStringLiteral("liveHistory"));
+    QVERIFY(caption && estimate && scope && trend && candidates && hint && history);
+    QCOMPARE(estimate->text(), QStringLiteral("暂无估计"));
+    QVERIFY(!trend->isVisible());
+
+    QVERIFY(controller.playHuman({7, 7}));
+    gomoku::AIResponse reply;
+    reply.ok = true;
+    reply.best_move = {6, 7};
+    reply.win_rate = 0.24;
+    reply.estimate_source = gomoku::EstimateSource::Model;
+    reply.candidate_source = gomoku::CandidateSource::ModelPolicy;
+    reply.top_moves = {{8, 8, 0.43}, {6, 7, 0.15}};
+    QVERIFY(engine.publish(reply));
+    QCOMPARE(caption->text(), QStringLiteral("电脑落子前 · 模型胜率估计"));
+    QCOMPARE(estimate->text(), QStringLiteral("白棋  24.0%"));
+    QCOMPARE(scope->text(), QStringLiteral("第 1 手后分析  黑 76.0%  白 24.0%"));
+    QCOMPARE(candidates->text(), QStringLiteral("实际落子 H7\n模型首选 I9"));
+
+    QTest::mouseClick(hint, Qt::LeftButton);
+    QVERIFY(controller.hintPending());
+    reply.best_move = {6, 6};
+    reply.win_rate = 0.99;
+    reply.estimate_source = gomoku::EstimateSource::Unavailable;
+    reply.candidate_source = gomoku::CandidateSource::AlphaBetaOrder;
+    reply.search_trend = gomoku::SearchTrend::Advantage;
+    reply.completed_depth = 2;
+    reply.top_moves = {{6, 6, 0.10}, {6, 8, 0.75}};
+    QVERIFY(engine.publish(reply));
+    QCOMPARE(estimate->text(), QStringLiteral("暂无估计"));
+    QCOMPARE(scope->text(), QStringLiteral("第 2 手后分析"));
+    QCOMPARE(trend->text(), QStringLiteral("搜索倾向  黑棋占优"));
+    QVERIFY(trend->isVisible());
+    QCOMPARE(candidates->text(), QStringLiteral("首项经搜索，余项按启发式排序\n1.  G7\n2.  I7"));
+
+    QTest::mouseClick(hint, Qt::LeftButton);
+    QVERIFY(controller.hintPending());
+    reply.estimate_source = gomoku::EstimateSource::Heuristic;
+    reply.candidate_source = gomoku::CandidateSource::HeuristicOrder;
+    reply.search_trend = gomoku::SearchTrend::None;
+    reply.completed_depth = 0;
+    QVERIFY(engine.publish(reply));
+    QCOMPARE(estimate->text(), QStringLiteral("暂无估计"));
+    QCOMPARE(candidates->text(), QStringLiteral("1.  G7\n2.  I7"));
+    QVERIFY(!trend->isVisible());
+
+    QTest::mouseClick(hint, Qt::LeftButton);
+    QVERIFY(controller.hintPending());
+    reply.estimate_source = gomoku::EstimateSource::Model;
+    reply.candidate_source = gomoku::CandidateSource::ModelPolicy;
+    QVERIFY(engine.publish(reply));
+    QCOMPARE(scope->text(), QStringLiteral("第 2 手后分析  黑 99.0%  白 1.0%"));
+    QVERIFY(!trend->isVisible());
+    QCOMPARE(candidates->text(), QStringLiteral("建议落点 G7\n策略推荐度\n1.  I7    75.0%\n2.  G7    10.0%"));
+    QApplication::processEvents();
+    QVERIFY(history->viewport()->height() >= 55);
+
+    QTest::mouseClick(hint, Qt::LeftButton);
+    QVERIFY(controller.hintPending());
+    auto* settings = buttonWithText(window, QStringLiteral("设置"));
+    QVERIFY(settings);
+    QTest::mouseClick(settings, Qt::LeftButton);
+    QVERIFY(!controller.hintPending());
+    QVERIFY(!engine.publish(reply));
+    QVERIFY(!controller.analysis());
 }
 
 void UiTest::playsRestartsAndResignsThroughControls()

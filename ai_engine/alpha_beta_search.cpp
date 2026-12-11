@@ -9,6 +9,7 @@ namespace {
 
 constexpr int DIRS[4][2] = {{0, 1}, {1, 0}, {1, 1}, {1, -1}};
 constexpr double INF_SCORE = 1e9;
+constexpr double tacticalScoreThreshold = 5e6;
 
 inline bool in_bounds(int r, int c) {
     return r >= 0 && r < BOARD_SIZE && c >= 0 && c < BOARD_SIZE;
@@ -94,12 +95,14 @@ namespace {
 struct SearchContext {
     int rootColor;
     Clock::time_point deadline;
+    const std::atomic_bool* cancel;
     int nodes = 0;
-    bool timedOut = false;
+    bool stopped = false;
 
-    bool expired() {
-        if (deadline != Clock::time_point::max() && Clock::now() >= deadline) timedOut = true;
-        return timedOut;
+    bool shouldStop() {
+        if ((cancel && cancel->load(std::memory_order_relaxed)) ||
+            (deadline != Clock::time_point::max() && Clock::now() >= deadline)) stopped = true;
+        return stopped;
     }
 };
 
@@ -107,7 +110,7 @@ std::vector<int> get_candidate_moves(const Board& board, int dist, SearchContext
     std::array<bool, BOARD_CELLS> mask{};
     bool has_stone = false;
     for (int r = 0; r < BOARD_SIZE; ++r) {
-        if (context.expired()) return {};
+        if (context.shouldStop()) return {};
         for (int c = 0; c < BOARD_SIZE; ++c) {
             if (board[idx(r, c)] != 0) {
                 has_stone = true;
@@ -156,7 +159,7 @@ double evaluate_board(const Board& board, const std::vector<int>& candidates,
     double opp_best = 0.0, opp_sum = 0.0;
 
     for (int cell : candidates) {
-        if (context.expired()) return 0.0;
+        if (context.shouldStop()) return 0.0;
         int r = cell / BOARD_SIZE, c = cell % BOARD_SIZE;
         double ms = score_move_tactical(board, r, c, root_me);
         double os = score_move_tactical(board, r, c, opp);
@@ -184,7 +187,7 @@ std::vector<int> order_candidates(const Board& board, const std::vector<int>& ca
     std::vector<Item> items;
     items.reserve(candidates.size());
     for (int mv : candidates) {
-        if (context.expired()) return {};
+        if (context.shouldStop()) return {};
         int r = mv / BOARD_SIZE, c = mv % BOARD_SIZE;
         double ms = score_move_tactical(board, r, c, player);
         double os = score_move_tactical(board, r, c, opp);
@@ -192,7 +195,7 @@ std::vector<int> order_candidates(const Board& board, const std::vector<int>& ca
     }
     std::stable_sort(items.begin(), items.end(),
                      [](const Item& a, const Item& b) { return a.sc > b.sc; });
-    if (context.expired()) return {};
+    if (context.shouldStop()) return {};
     if (items.size() > limit) items.resize(limit);
     std::vector<int> out;
     out.reserve(items.size());
@@ -227,21 +230,21 @@ int legalFallback(const Board& board, const Priors* priors) {
 double alphaBeta(Board& board, int depth, double alpha, double beta, int player,
                  SearchContext& context, int& bestMove,
                  const std::vector<int>* rootOrder = nullptr) {
-    if (context.expired()) return 0.0;
+    if (context.shouldStop()) return 0.0;
     ++context.nodes;
 
     const auto nearby = rootOrder ? std::vector<int>{} : get_candidate_moves(board, 2, context);
     const auto ordered = rootOrder || depth == 0 ? std::vector<int>{}
         : order_candidates(board, nearby, player, nullptr, branchWidth(depth), context);
     const auto& candidates = rootOrder ? *rootOrder : depth == 0 ? nearby : ordered;
-    if (candidates.empty() || context.expired()) return 0.0;
+    if (candidates.empty() || context.shouldStop()) return 0.0;
 
     const bool maximizing = player == context.rootColor;
     const int opponent = player == 1 ? 2 : 1;
     const std::size_t count = depth == 0 ? candidates.size()
         : std::min(candidates.size(), branchWidth(depth));
     for (std::size_t i = 0; i < count; ++i) {
-        if (context.expired()) return 0.0;
+        if (context.shouldStop()) return 0.0;
         const int cell = candidates[i];
         if (check_win_at(board, cell / BOARD_SIZE, cell % BOARD_SIZE, player)) {
             bestMove = cell;
@@ -258,7 +261,7 @@ double alphaBeta(Board& board, int depth, double alpha, double beta, int player,
         int childMove = -1;
         const double score = alphaBeta(board, depth - 1, alpha, beta, opponent, context, childMove);
         board[cell] = 0;
-        if (context.timedOut) return 0.0;
+        if (context.stopped) return 0.0;
 
         if (maximizing ? score > bestScore : score < bestScore) {
             bestMove = cell;
@@ -274,14 +277,15 @@ double alphaBeta(Board& board, int depth, double alpha, double beta, int player,
 } // namespace
 
 std::vector<int> orderCandidates(const Board& board, int color, const Priors* priors,
-                                 int radius, std::size_t limit) {
-    SearchContext context{color, Clock::time_point::max()};
+                                 int radius, std::size_t limit, Clock::time_point deadline,
+                                 const std::atomic_bool* cancel) {
+    SearchContext context{color, deadline, cancel};
     const auto candidates = get_candidate_moves(board, std::clamp(radius, 1, BOARD_SIZE - 1), context);
     return order_candidates(board, candidates, color, priors, limit, context);
 }
 
 SearchResult search(const Board& board, Player player, const Priors* rootPriors,
-                    int maxDepth, Clock::time_point deadline) {
+                    int maxDepth, Clock::time_point deadline, const std::atomic_bool* cancel) {
     SearchResult result;
     if (player != Player::BLACK && player != Player::WHITE) return result;
 
@@ -289,13 +293,13 @@ SearchResult search(const Board& board, Player player, const Priors* rootPriors,
     if (result.bestCell < 0) return result;
 
     result.orderedCells.push_back(result.bestCell);
-    SearchContext context{static_cast<int>(player), deadline};
-    if (maxDepth < 2 || context.expired()) return result;
+    SearchContext context{static_cast<int>(player), deadline, cancel};
+    if (maxDepth < 2 || context.shouldStop()) return result;
 
     const auto candidates = get_candidate_moves(board, 2, context);
     const auto rootOrder = order_candidates(board, candidates, context.rootColor, rootPriors,
                                             branchWidth(maxDepth), context);
-    if (rootOrder.empty() || context.expired()) return result;
+    if (rootOrder.empty() || context.shouldStop()) return result;
     result.bestCell = rootOrder.front();
     result.orderedCells = rootOrder;
 
@@ -304,17 +308,24 @@ SearchResult search(const Board& board, Player player, const Priors* rootPriors,
         int bestMove = result.bestCell;
         const double score = alphaBeta(position, depth, -INF_SCORE, INF_SCORE, context.rootColor,
                                        context, bestMove, &rootOrder);
-        if (context.expired()) break;
+        if (context.shouldStop()) break;
         result.bestCell = bestMove;
         result.score = score;
         result.completedDepth = depth;
-        if (std::abs(score) > 5e6) break;
+        if (std::abs(score) > tacticalScoreThreshold) break;
     }
 
     result.nodes = context.nodes;
     const auto best = std::find(result.orderedCells.begin(), result.orderedCells.end(), result.bestCell);
     std::rotate(result.orderedCells.begin(), best, best + 1);
     return result;
+}
+
+SearchTrend tacticalTrend(const SearchResult& result) {
+    if (result.completedDepth == 0) return SearchTrend::None;
+    if (result.score > tacticalScoreThreshold) return SearchTrend::Advantage;
+    if (result.score < -tacticalScoreThreshold) return SearchTrend::Disadvantage;
+    return SearchTrend::None;
 }
 
 } // namespace gomoku::alpha_beta

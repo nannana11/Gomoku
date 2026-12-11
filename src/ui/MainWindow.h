@@ -88,6 +88,7 @@ private:
     QLabel* evaluationCaption_ = nullptr;
     QLabel* evaluation_ = nullptr;
     QLabel* evaluationScope_ = nullptr;
+    QLabel* searchTrend_ = nullptr;
     WinRateBar* winRate_ = nullptr;
     QLabel* candidateText_ = nullptr;
     CandidateMap* candidateMap_ = nullptr;

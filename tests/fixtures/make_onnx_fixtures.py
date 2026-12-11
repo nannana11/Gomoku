@@ -39,10 +39,10 @@ def node(inputs, output, operation):
     return b''.join(data(1, value) for value in inputs) + data(2, output) + data(4, operation)
 
 
-def write_model(path, input_name, batch=1):
+def write_model(path, input_name, batch=1, invalid_value=False):
     # Canonical features for H8 and O15 test both player planes and the empty-plane index.
     weights = [0.0] * 675
-    weights[112] = 0.25
+    weights[112] = float('nan') if invalid_value else 0.25
     weights[225 + 112] = -0.25
     weights[450 + 224] = 0.125
     graph = (
@@ -65,5 +65,6 @@ if __name__ == '__main__':
     directory = parser.parse_args().directory
     directory.mkdir(parents=True, exist_ok=True)
     write_model(directory / 'canonical.onnx', 'input')
+    write_model(directory / 'invalid_value.onnx', 'input', invalid_value=True)
     write_model(directory / 'wrong_input.onnx', 'wrong_input')
     write_model(directory / '动态棋局.onnx', 'input', batch='batch')

@@ -261,6 +261,10 @@ void GameController::onInitialized(bool success, const QString& error)
 
 void GameController::onResponse(quint64 requestId, const gomoku::AIResponse& response)
 {
+    if (!response.ok && response.failure == gomoku::AIFailure::Timeout) {
+        onTimeout(requestId);
+        return;
+    }
     const auto context = takeCurrentRequest(requestId);
     if (!context) {
         return;
@@ -353,25 +357,33 @@ Analysis GameController::readAnalysis(const RequestContext& context, const gomok
     analysis.revision = context.revision;
     analysis.elapsedMs = response.elapsed_ms;
     analysis.searchNodes = response.search_nodes;
-    if (isUnitValue(response.win_rate)) {
-        analysis.blackWinRate = context.player == gomoku::Player::BLACK ? response.win_rate : 1.0 - response.win_rate;
-    } else {
-        qWarning() << "Ignoring invalid AI win-rate estimate for request" << context.requestId;
-    }
-
-    // Move results describe the position before the AI's move. Candidate marks only belong to live hint analysis.
-    if (context.purpose != Purpose::Hint) {
-        return analysis;
-    }
-
+    analysis.completedDepth = response.completed_depth;
     analysis.bestMove = response.best_move;
-    auto& candidates = analysis.candidates;
-    if (context.topK <= 0) {
+    analysis.evaluatedPlayer = context.player;
+    analysis.estimateSource = response.estimate_source;
+    analysis.candidateSource = response.candidate_source;
+    analysis.searchTrend = response.search_trend;
+    const bool hasEstimate = analysis.estimateSource == gomoku::EstimateSource::Model
+        || analysis.estimateSource == gomoku::EstimateSource::Tactical;
+    if (hasEstimate) {
+        if (isUnitValue(response.win_rate)) {
+            analysis.blackWinRate = context.player == gomoku::Player::BLACK ? response.win_rate : 1.0 - response.win_rate;
+        } else {
+            analysis.estimateSource = gomoku::EstimateSource::Unavailable;
+            qWarning() << "Ignoring invalid AI win-rate estimate for request" << context.requestId;
+        }
+    }
+
+    const bool modelPolicy = analysis.candidateSource == gomoku::CandidateSource::ModelPolicy;
+    if (context.topK <= 0 || (context.purpose == Purpose::Move && !modelPolicy)) {
         return analysis;
     }
+
+    auto& candidates = analysis.candidates;
     bool invalidCandidate = false;
     for (const auto& candidate : response.top_moves) {
-        if (RulesEngine::isLegal(state_.board(), {candidate.row, candidate.col}) && isUnitValue(candidate.prob)) {
+        if (RulesEngine::isLegal(state_.board(), {candidate.row, candidate.col})
+            && (!modelPolicy || isUnitValue(candidate.prob))) {
             candidates.push_back(candidate);
         } else {
             invalidCandidate = true;
@@ -381,9 +393,11 @@ Analysis GameController::readAnalysis(const RequestContext& context, const gomok
         qWarning() << "Ignoring invalid AI candidates for request" << context.requestId;
     }
 
-    std::stable_sort(candidates.begin(), candidates.end(), [](const auto& left, const auto& right) {
-        return left.prob > right.prob;
-    });
+    if (modelPolicy) {
+        std::stable_sort(candidates.begin(), candidates.end(), [](const auto& left, const auto& right) {
+            return left.prob > right.prob;
+        });
+    }
     std::array<bool, gomoku::BOARD_CELLS> seen{};
     candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&seen](const auto& candidate) {
         const auto index = RulesEngine::index({candidate.row, candidate.col});
@@ -393,6 +407,13 @@ Analysis GameController::readAnalysis(const RequestContext& context, const gomok
     }), candidates.end());
     if (candidates.size() > static_cast<std::size_t>(context.topK)) {
         candidates.resize(static_cast<std::size_t>(context.topK));
+    }
+    if (modelPolicy && !candidates.empty()) {
+        analysis.modelTopMove = gomoku::Move{candidates.front().row, candidates.front().col};
+    }
+    // The previous position's ranked points must not become markers on the new board.
+    if (context.purpose == Purpose::Move) {
+        candidates.clear();
     }
     return analysis;
 }

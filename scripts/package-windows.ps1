@@ -8,7 +8,8 @@ param(
     [switch]$TestFixture,
     [string]$FixtureDir,
     [switch]$Screenshots,
-    [string]$QtSourceRoot
+    [string]$QtSourceRoot,
+    [string]$VcRuntimeDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +26,9 @@ if ($TestFixture -and !$formal) {
 }
 if ($FixtureDir -and !$TestFixture) {
     throw '-FixtureDir is only available with -TestFixture.'
+}
+if ($VcRuntimeDir -and !$formal) {
+    throw '-VcRuntimeDir is for packages that link ONNX Runtime.'
 }
 
 $qt = (Resolve-Path -LiteralPath $QtRoot).Path
@@ -44,6 +48,7 @@ $dist = Join-Path $repo 'dist'
 $packageName = 'Gomoku-Mock-Windows-x64'
 $smokeMode = 'mock'
 $modelHash = $null
+$vcRuntime = @{}
 if ($formal) {
     $smokeMode = 'onnx'
     $sdkSource = (Resolve-Path -LiteralPath $OnnxRuntimeRoot).Path
@@ -104,6 +109,19 @@ function Assert-X64Pe([string]$Path) {
     }
 }
 
+if ($VcRuntimeDir) {
+    $vcRoot = (Resolve-Path -LiteralPath $VcRuntimeDir).Path
+    foreach ($name in @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')) {
+        $file = Join-Path $vcRoot $name
+        Assert-X64Pe $file
+        $signature = Get-AuthenticodeSignature -LiteralPath $file
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+            throw "$name must be an authentic Microsoft x64 redistributable file."
+        }
+        $vcRuntime[$name] = $file
+    }
+}
+
 function Test-PackagedApplication([string]$PackageDir) {
     $required = @('gomoku.exe', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'platforms/qwindows.dll',
         'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')
@@ -121,6 +139,12 @@ function Test-PackagedApplication([string]$PackageDir) {
         $packedModel = Join-Path $PackageDir 'models/gomoku_model.onnx'
         if ((Get-FileHash -LiteralPath $packedModel -Algorithm SHA256).Hash -ne $modelHash) {
             throw 'The packaged ONNX model does not match the source model.'
+        }
+    }
+    foreach ($name in $vcRuntime.Keys) {
+        $deployed = Join-Path $PackageDir $name
+        if ((Get-FileHash -LiteralPath $deployed).Hash -ne (Get-FileHash -LiteralPath $vcRuntime[$name]).Hash) {
+            throw "The app-local runtime copy differs from its source: $name"
         }
     }
 
@@ -168,7 +192,7 @@ try {
     }
     if ($formal) {
         $searchSources = New-Item -ItemType Directory -Path (Join-Path $stage 'ai_engine')
-        foreach ($name in @('alpha_beta_search.cpp', 'alpha_beta_search.h')) {
+        foreach ($name in @('alpha_beta_search.cpp', 'alpha_beta_search.h', 'onnx_run_control.h')) {
             Copy-Item -LiteralPath (Join-Path $repo "ai_engine/$name") -Destination $searchSources.FullName
         }
     }
@@ -216,6 +240,20 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'examples') -Destination $package -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'docs/使用说明.md'), (Join-Path $repo 'docs/资源与依赖.md') -Destination $package
     $notices = New-Item -ItemType Directory -Path (Join-Path $package 'notices')
+    if ($vcRuntime.Count -gt 0) {
+        $vcNotices = New-Item -ItemType Directory -Path (Join-Path $notices.FullName 'msvc')
+        $runtimeDetails = foreach ($name in ($vcRuntime.Keys | Sort-Object)) {
+            $file = Get-Item -LiteralPath $vcRuntime[$name]
+            Copy-Item -LiteralPath $file.FullName -Destination $package
+            "$name $($file.VersionInfo.FileVersion) SHA-256 $((Get-FileHash -LiteralPath $file.FullName).Hash)"
+        }
+        @(
+            'Microsoft Visual C++ x64 application-local redistributables'
+            'https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files'
+            ''
+            $runtimeDetails
+        ) | Set-Content -LiteralPath (Join-Path $vcNotices.FullName 'runtime-files.txt') -Encoding utf8
+    }
     $mascotNotices = New-Item -ItemType Directory -Path (Join-Path $notices.FullName 'mascot')
     Copy-Item -LiteralPath (Join-Path $repo 'resources/mascot/SOURCES.md'),
         (Join-Path $repo 'resources/mascot/manifest.json') -Destination $mascotNotices.FullName

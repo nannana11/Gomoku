@@ -98,7 +98,7 @@ ctest --test-dir build/onnx --output-on-failure
 | 中等 | 在单步预算内执行深度 2 的 Alpha-Beta 搜索。 |
 | 困难 | 在单步预算内依次搜索深度 2、4、6，采用最近一轮完成的结果。 |
 
-预算内未完成首轮搜索时使用模型策略。Alpha-Beta 候选推荐度来自搜索排序，局面胜率仍来自 ONNX 价值头或确定性战术结果。原始接口与模型协议中的 MCTS 描述对应初始对接方案。
+预算内未完成首轮搜索时使用模型策略。Alpha-Beta 候选显示名次，模型策略直出可以显示归一化推荐权重。局面估计与探索到的搜索倾向分别展示。唯一必堵点在补充估计失败后仍返回合法落子。接口、取消和估计来源见 [现行接口](docs/interface.md)，模型张量和训练约定见 [模型协议](docs/protocal.md)。
 
 ## 正式验收与打包
 
@@ -121,7 +121,7 @@ ctest --test-dir build/onnx --output-on-failure
   -OnnxRuntimeRoot 'build/deps/ort-1.20.1'
 ```
 
-正式包输出为 `dist/Gomoku-ONNX-Windows-x64.zip`。在目标 Windows 机器完整解压后，可运行 `gomoku.exe --smoke-test -platform windows` 复核部署。
+正式包输出为 `dist/Gomoku-ONNX-Windows-x64.zip`。可用 `-VcRuntimeDir <目录>` 指定微软允许随应用部署的 x64 运行库 DLL。目标 Windows 电脑完整解压后，可运行 `gomoku.exe --smoke-test -platform windows` 复核部署。棋力对照见 [实验报告](docs/棋力对照实验.md)，正式候选核对见 [V1.0 收尾验收](docs/V1.0收尾验收.md)。
 
 合成回归数据可用下列命令生成。将目录设为 `GOMOKU_TEST_FIXTURE_DIR`，并将其 `canonical.onnx` 设为 `GOMOKU_MODEL_FILE`，即可运行契约、数值、超时取消和人机界面测试。用同一份文件验证打包时，传入 `-TestFixture -FixtureDir`，产物位于 `dist/diagnostics`，应用内显示「合成诊断」。
 
