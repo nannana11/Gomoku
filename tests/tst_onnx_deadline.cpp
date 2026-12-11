@@ -18,7 +18,6 @@ using namespace gomoku;
 constexpr int budgetMs = 90;
 constexpr int baselineBudgetMs = 15000;
 constexpr double minimumSlowMs = 300.0;
-constexpr int center = 7 * BOARD_SIZE + 7;
 
 void require(bool condition, std::string_view message)
 {
@@ -115,17 +114,15 @@ void run(const std::filesystem::path& fixtures)
     fastRoot.difficulty = Difficulty::MEDIUM;
     const auto recovered = think(slowEngine, fastRoot);
     legal(recovered, fastRoot);
-    require(recovered.response.search_nodes == 1 && recovered.response.win_rate == 0.625,
+    require(recovered.response.search_nodes > 1 && recovered.response.win_rate == 0.625,
         "The same ONNX session did not produce the expected zero-trip result after cancelling the root.");
 
     fastRoot.difficulty = Difficulty::HARD;
-    const auto lateCancellation = think(slowEngine, fastRoot);
-    legal(lateCancellation, fastRoot);
-    require(lateCancellation.response.search_nodes == 1 && checkedIndex(lateCancellation.response.best_move, fastRoot) == center,
-        "Cancelling the first HARD leaf should preserve the completed root recommendation.");
-    require(lateCancellation.wallMs >= budgetMs / 2.0,
-        "The late-leaf test returned before reaching the expected deadline.");
-    measuredCancellation(lateCancellation, baseline);
+    const auto alphaBeta = think(slowEngine, fastRoot);
+    legal(alphaBeta, fastRoot);
+    require(alphaBeta.response.search_nodes > 1 && alphaBeta.response.win_rate == 0.625,
+        "HARD should search with the root evaluation without running the slow graph at each leaf.");
+    measuredCancellation(alphaBeta, baseline);
 
     fastRoot.difficulty = Difficulty::MEDIUM;
     legal(think(slowEngine, fastRoot), fastRoot);
@@ -140,10 +137,10 @@ void run(const std::filesystem::path& fixtures)
     ordinary.time_budget_ms = 300;
     const auto uninterrupted = think(canonical, ordinary);
     legal(uninterrupted, ordinary);
-    require(uninterrupted.response.search_nodes > 1, "The canonical model did not finish any HARD simulation.");
+    require(uninterrupted.response.search_nodes > 1, "HARD did not visit any Alpha-Beta search nodes.");
 
-    std::cout << "Root cancellation " << cancelled.wallMs << " ms, slow leaf fallback "
-              << lateCancellation.wallMs << " ms, canonical HARD " << uninterrupted.response.search_nodes << " nodes\n";
+    std::cout << "Root cancellation " << cancelled.wallMs << " ms, root-only ONNX with Alpha-Beta "
+              << alphaBeta.wallMs << " ms, canonical HARD " << uninterrupted.response.search_nodes << " nodes\n";
 }
 
 int command(int argc, const std::filesystem::path& fixtures)

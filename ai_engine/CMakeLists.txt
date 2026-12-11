@@ -7,6 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_library(gomoku_ai STATIC
     gomoku_ai.cpp
     gomoku_ai.h
+    alpha_beta_search.cpp
+    alpha_beta_search.h
 )
 target_include_directories(gomoku_ai PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -15,7 +17,7 @@ find_package(onnxruntime QUIET)
 if(onnxruntime_FOUND)
     target_compile_definitions(gomoku_ai PRIVATE USE_ONNXRUNTIME)
     target_link_libraries(gomoku_ai PRIVATE onnxruntime::onnxruntime)
-    message(STATUS "GomokuAI: ONNX Runtime found, neural MCTS enabled.")
+    message(STATUS "GomokuAI: ONNX Runtime found, policy-guided Alpha-Beta enabled.")
 else()
     message(STATUS "GomokuAI: ONNX Runtime not found, using heuristic fallback.")
 endif()
